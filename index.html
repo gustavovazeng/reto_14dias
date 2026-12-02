@@ -18341,17 +18341,29 @@ function parseWhopRows(sheetJ){
       _orderDate:paidAt,offerCode:offerCode,
     });
     if(isNew){
-      // Novo formato: total já inclui OBs — decompor
-      const prod=(r["data.product.title"]||"").trim();
+      // Novo formato checkoutbuilder: produto em data.metadata.order_id,
+      // montante em data.currency (colunas trocadas vs header), moeda em data.total
+      const prod=(r["data.metadata.order_id"]||"").trim();
       if(!prod.includes("Planilla")&&!prod.includes("Finanzas")) continue;
-      const totalRaw=parseFloat((r["data.total"]||"0").replace(",","."))||0;
-      const currency=(r["data.currency"]||"mxn").toLowerCase();
+      const totalRaw=parseFloat((r["data.currency"]||"0").replace(",","."))||0;
+      const currency=(r["data.total"]||"mxn").toLowerCase();
       const totalMXN=currency==="mxn"?totalRaw:totalRaw*18;
-      push("FEO - Planilla Finanzas en Ordem","mwwdt723",toUSD(BASE_FEO,"MXN"));
+      // No novo formato: email fica em data.metadata.phone, telefone em data.metadata.sck
+      const newEmail=(r["data.metadata.phone"]||"").toLowerCase().trim();
+      const newPhone=(r["data.metadata.sck"]||"").replace(/\D/g,"");
+      const pushN=(n,o,p)=>rows.push({
+        "Email":newEmail,"CPF Comprador":"","Telefone":newPhone,"Nome":name,
+        "Status da compra":"Paga","Data da compra":d,
+        "Nome do produto":n,"Valor do produto":p.toFixed(2),
+        "Taxa da plataforma":"0","Ad Id":adId,
+        _src:"whop",platform:_plat,placement:_plac,
+        _orderDate:paidAt,offerCode:o,
+      });
+      pushN("FEO - Planilla Finanzas en Ordem","mwwdt723",toUSD(BASE_FEO,"MXN"));
       let rem=Math.round(totalMXN-BASE_FEO);
-      if(rem>=OB_COMBO){push("FEO - Combo Calculadora + Ingresso","",toUSD(OB_COMBO,"MXN")); rem-=OB_COMBO;}
-      else if(rem>=OB_ING){push("FEO - Ingresso","",toUSD(OB_ING,"MXN")); rem-=OB_ING;}
-      if(rem===OB_CALC){push("FEO - Calculadora","",toUSD(OB_CALC,"MXN")); rem=0;}
+      if(rem>=OB_COMBO){pushN("FEO - Combo Calculadora + Ingresso","",toUSD(OB_COMBO,"MXN")); rem-=OB_COMBO;}
+      else if(rem>=OB_ING){pushN("FEO - Ingresso","",toUSD(OB_ING,"MXN")); rem-=OB_ING;}
+      if(rem===OB_CALC){pushN("FEO - Calculadora","",toUSD(OB_CALC,"MXN")); rem=0;}
       // rem>0: combinação inesperada, ignorar sobra
     } else {
       // Formato antigo: itens em JSON data.fees[0].amount
