@@ -18465,10 +18465,14 @@ function parseWhopAutoRows(sheetJ){
   // Moeda: data.currency "mxn" ou "usd" → converte para USD
   // Ad ID: xcod com separador hQwK21wXxR na coluna URL
   const rows=[];
+  const seenPayIds=new Set(); // dedup por data.id (mesmo payment duplicado na planilha)
   for(const r of parseSheetFirstWins(sheetJ)){
     if((r["type"]||"")!=="payment.succeeded") continue;
     const prod=(r["data.product.title"]||"").trim();
     if(!prod.includes("Reto")) continue;
+    // Dedup: pula linhas com payment ID já visto
+    const payId=(r["data.id"]||"").trim();
+    if(payId){if(seenPayIds.has(payId)) continue; seenPayIds.add(payId);}
     const paidAt=(r["data.paid_at"]||"").trim(); if(!paidAt) continue;
     const ms=new Date(paidAt).getTime(); if(!ms||isNaN(ms)) continue;
     const d=new Date(ms-6*60*60*1000).toISOString().split("T")[0];
