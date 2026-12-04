@@ -18360,16 +18360,22 @@ function parseWhopRows(sheetJ){
       _orderDate:paidAt,offerCode:offerCode,
     });
     if(isNew){
-      // Novo formato checkoutbuilder: produto em data.metadata.order_id,
-      // montante em data.currency (colunas trocadas vs header), moeda em data.total
-      const prod=(r["data.metadata.order_id"]||"").trim();
+      // Detecta sub-formato pelo data.metadata.order_id:
+      // Novo (≥ row 2205): order_id = "ord_xxx" → produto em data.product.title, valor em data.total, moeda em data.currency, email em data.user.email
+      // Antigo (≤ row 2204): order_id = nome do produto → valor em data.currency, moeda em data.total, email em data.metadata.phone, tel em data.metadata.sck
+      const orderId=(r["data.metadata.order_id"]||"").trim();
+      const isNewSub=orderId.startsWith("ord_");
+      const prod=isNewSub?(r["data.product.title"]||"").trim():orderId;
       if(!prod.includes("Planilla")&&!prod.includes("Finanzas")) continue;
-      const totalRaw=parseFloat((r["data.currency"]||"0").replace(",","."))||0;
-      const currency=(r["data.total"]||"mxn").toLowerCase();
+      const totalRaw=isNewSub
+        ?parseFloat((r["data.total"]||"0").replace(",","."))||0
+        :parseFloat((r["data.currency"]||"0").replace(",","."))||0;
+      const currency=isNewSub
+        ?(r["data.currency"]||"mxn").toLowerCase()
+        :(r["data.total"]||"mxn").toLowerCase();
       const totalMXN=currency==="mxn"?totalRaw:totalRaw*mxnRate(d);
-      // No novo formato: email fica em data.metadata.phone, telefone em data.metadata.sck
-      const newEmail=(r["data.metadata.phone"]||"").toLowerCase().trim();
-      const newPhone=(r["data.metadata.sck"]||"").replace(/\D/g,"");
+      const newEmail=isNewSub?(email||""):(r["data.metadata.phone"]||"").toLowerCase().trim();
+      const newPhone=isNewSub?(r["data.metadata.phone"]||"").replace(/\D/g,""):(r["data.metadata.sck"]||"").replace(/\D/g,"");
       const pushN=(n,o,p)=>rows.push({
         "Email":newEmail,"CPF Comprador":"","Telefone":newPhone,"Nome":name,
         "Status da compra":"Paga","Data da compra":d,
