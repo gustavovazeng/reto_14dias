@@ -7181,16 +7181,30 @@ function subDays(iso,n){ return addDays(iso,-n); }
 function parseBRL(s){ if(!s||s==="-"||s==="0")return 0;return parseFloat(String(s).replace(/R\$\s*/g,"").replace(/\./g,"").replace(",",".").trim())||0; }
 function parseBRLAbs(s){ return Math.abs(parseBRL(s)); }
 function parseUSD(s){ if(!s||s==="-"||s==="0")return 0;return parseFloat(String(s).replace(/[$\s,]/g,"").trim())||0; }
+// ── Câmbio do peso mexicano ───────────────────────────────────────────────
+// Até 30/11/2026 o peso foi convertido a 18. A partir de 01/12/2026 passa a 20.
+// A taxa é escolhida pela DATA da venda ou do gasto, então o histórico não muda.
+// Para mudar de novo, acrescente uma faixa aqui (data de início, taxa).
+const FX_MXN_FAIXAS=[
+  {desde:"2026-12-01", taxa:20},
+  {desde:"",           taxa:18},   // antes disso
+];
+function fxMXN(dataISO){
+  const d=dataISO||"";
+  for(const f of FX_MXN_FAIXAS){ if(d>=f.desde) return f.taxa; }
+  return 18;
+}
+
 // Converte gasto de anúncio (campo "Spend") para USD a partir do nome da conta.
 // Prioridade: novo formato "(MXN)"/"(USD)" no nome → legado por nome exato → default MXN
-function metaSpendToUSD(rawSpend, accountName){
+function metaSpendToUSD(rawSpend, accountName, dataISO){
   const acc=(accountName||"").toUpperCase();
   // Contas explicitamente USD: CA03/CA04/Conta G têm prioridade sobre qualquer sufixo
   if(/^CA0[34]\b/.test(acc)||acc.startsWith("CONTA G")) return rawSpend;
-  if(acc==="CONTA 2 CARTÃO"||acc==="CONTA 2") return rawSpend/18;  // MXN legado
+  if(acc==="CONTA 2 CARTÃO"||acc==="CONTA 2") return rawSpend/fxMXN(dataISO);  // MXN legado
   if(acc.includes("(USD)")) return rawSpend;
-  if(acc.includes("(MXN)")) return rawSpend/18;
-  return rawSpend/18; // default: MXN
+  if(acc.includes("(MXN)")) return rawSpend/fxMXN(dataISO);
+  return rawSpend/fxMXN(dataISO); // default: MXN
 }
 
 // Normaliza status numérico da Eduzz para texto
@@ -7377,35 +7391,36 @@ function normalizeHotmartStatus(s){
   return m[String(s).toUpperCase().trim()]||String(s).trim();
 }
 
-// Conversão para USD — rates = quanto da moeda vale 1 USD
+// Conversão para USD — rates = quanto da moeda vale 1 USD.
+// O MXN daqui é só um fallback: a taxa que vale vem de fxMXN(data).
 const FX_RATES={
   USD:1, MXN:18, BRL:5.50, EUR:0.92, GBP:0.79, CAD:1.37,
   ARS:1000, COP:4100, CLP:960, PEN:3.75, CRC:530, GTQ:7.8,
   HNL:25, NIO:36.5, DOP:60, BOB:6.9, PYG:7700, UYU:41,
 };
-function toUSD(valor, currency){
+function toUSD(valor, currency, dataISO){
   const c=(currency||"USD").toUpperCase().trim();
-  const rate=FX_RATES[c]||1;
+  const rate=c==="MXN"?fxMXN(dataISO):(FX_RATES[c]||1);
   return valor/rate;
 }
 
 // Conversão de preço Hotmart → USD com regra por produto
-// Reto: MXN÷18, USD÷1, outros→$38 fixo
-// Cero/outros: usa FX_RATES padrão
-function hotmartPriceUSD(priceRaw, currency, productName){
+// Reto: MXN÷câmbio do dia, USD÷1, outros→$38 fixo
+// Cero/outros: usa FX_RATES padrão (MXN pelo câmbio do dia)
+function hotmartPriceUSD(priceRaw, currency, productName, dataISO){
   const price=parseFloat(String(priceRaw).replace(",","."))||0;
   const curr=(currency||"USD").toUpperCase().trim();
   if(/reto/i.test(productName)){
-    if(curr==="MXN") return price/18;
+    if(curr==="MXN") return price/fxMXN(dataISO);
     if(curr==="USD") return price;
     return 38; // outras moedas: preço padrão Reto = $38
   }
   if(/mapa/i.test(productName)){
-    if(curr==="MXN") return price/18;
+    if(curr==="MXN") return price/fxMXN(dataISO);
     if(curr==="USD") return price;
     return 297; // outras moedas: preço padrão Mapa = $297
   }
-  return toUSD(price, curr);
+  return toUSD(price, curr, dataISO);
 }
 
 // Parseia aba Hotmart para linhas normalizadas (valores convertidos para USD)
@@ -7424,7 +7439,7 @@ function parseHotmartRows(sheetJ){
     const priceRaw=String(r["data.purchase.price.value"]||"0").replace(",",".");
     const currency=r["data.purchase.price.currency_value"]||"USD";
     const productName=r["data.product.name"]||"";
-    const valor=hotmartPriceUSD(priceRaw, currency, productName);
+    const valor=hotmartPriceUSD(priceRaw, currency, productName, d);
     // Hotmart às vezes descoloca campos: email vai parar em last_name quando não há sobrenome.
     // Detecta: se email não tem "@" mas last_name tem, usa last_name como email.
     const rawEmail=(r["data.buyer.email"]||"").trim();
@@ -7516,7 +7531,7 @@ function parseWhopRows(sheetJ){
     for(const item of items){
       const t=(item.title||"").trim().toUpperCase();
       const itemPrice=parseFloat(item.price)||totalMXN;
-      const itemUSD=toUSD(itemPrice,"MXN");
+      const itemUSD=toUSD(itemPrice,"MXN",d);
       let productName,offerCode;
       if(t.includes("CHECKOUT")||t===""||t.includes("PLANILLA")){
         productName="FEO - Planilla Finanzas en Ordem"; offerCode="mwwdt723"; // 85pesos
@@ -7625,7 +7640,7 @@ async function loadData(force=false){
       const d=toISO(r["Date"]);if(!d)continue;
       if(!mD[d])mD[d]={spend:0,clicks:0,impressions:0,landingViews:0,checkouts:0,purchases:0};
       const _accMeta=(r["Account Name"]||r["Account name"]||r[""]||"").trim();
-      const _spendMeta=metaSpendToUSD(parseBRL(r["Spend (Cost, Amount Spent)"]),_accMeta);
+      const _spendMeta=metaSpendToUSD(parseBRL(r["Spend (Cost, Amount Spent)"]),_accMeta,d);
       mD[d].spend        += _spendMeta;
       mD[d].clicks       += piS(r["Action Link Clicks"]);
       mD[d].impressions  += piS(r["Impressions"]);
@@ -10774,6 +10789,7 @@ window.CERO = {
   fetchCSVSafe,
   fetchSheetPaged,
   firstOfMonthISO,
+  fxMXN,
   getCpvMetaFromCamp,
   getCurrentPeriod,
   getDaily,
@@ -18216,19 +18232,22 @@ function toUSD(valor, currency){
   return valor/rate;
 }
 
+// Taxa MXN→USD dinâmica: 18 antes de 01/12/2026, 20 a partir de 01/12/2026
+function mxnRate(d){ return (d>="2026-12-01")?20:18; }
+
 // Conversão de preço Hotmart → USD com regra por produto
-// Reto: MXN÷18, USD÷1, outros→$38 fixo
+// Reto: MXN÷mxnRate(d), USD÷1, outros→$38 fixo
 // Cero/outros: usa FX_RATES padrão
-function hotmartPriceUSD(priceRaw, currency, productName){
+function hotmartPriceUSD(priceRaw, currency, productName, d){
   const price=parseFloat(String(priceRaw).replace(",","."))||0;
   const curr=(currency||"USD").toUpperCase().trim();
   if(/reto/i.test(productName)){
-    if(curr==="MXN") return price/18;
+    if(curr==="MXN") return price/mxnRate(d);
     if(curr==="USD") return price;
     return 38; // outras moedas: preço padrão Reto = $38
   }
   if(/mapa/i.test(productName)){
-    if(curr==="MXN") return price/18;
+    if(curr==="MXN") return price/mxnRate(d);
     if(curr==="USD") return price;
     return 297; // outras moedas: preço padrão Mapa = $297
   }
@@ -18251,7 +18270,7 @@ function parseHotmartRows(sheetJ){
     const priceRaw=String(r["data.purchase.price.value"]||"0").replace(",",".");
     const currency=r["data.purchase.price.currency_value"]||"USD";
     const productName=r["data.product.name"]||"";
-    const valor=hotmartPriceUSD(priceRaw, currency, productName);
+    const valor=hotmartPriceUSD(priceRaw, currency, productName, d);
     // Hotmart às vezes descoloca campos: email vai parar em last_name quando não há sobrenome.
     // Detecta: se email não tem "@" mas last_name tem, usa last_name como email.
     const rawEmail=(r["data.buyer.email"]||"").trim();
@@ -18347,7 +18366,7 @@ function parseWhopRows(sheetJ){
       if(!prod.includes("Planilla")&&!prod.includes("Finanzas")) continue;
       const totalRaw=parseFloat((r["data.currency"]||"0").replace(",","."))||0;
       const currency=(r["data.total"]||"mxn").toLowerCase();
-      const totalMXN=currency==="mxn"?totalRaw:totalRaw*18;
+      const totalMXN=currency==="mxn"?totalRaw:totalRaw*mxnRate(d);
       // No novo formato: email fica em data.metadata.phone, telefone em data.metadata.sck
       const newEmail=(r["data.metadata.phone"]||"").toLowerCase().trim();
       const newPhone=(r["data.metadata.sck"]||"").replace(/\D/g,"");
@@ -18359,11 +18378,11 @@ function parseWhopRows(sheetJ){
         _src:"whop",platform:_plat,placement:_plac,
         _orderDate:paidAt,offerCode:o,
       });
-      pushN("FEO - Planilla Finanzas en Ordem","mwwdt723",toUSD(BASE_FEO,"MXN"));
+      pushN("FEO - Planilla Finanzas en Ordem","mwwdt723",BASE_FEO/mxnRate(d));
       let rem=Math.round(totalMXN-BASE_FEO);
-      if(rem>=OB_COMBO){pushN("FEO - Combo Calculadora + Ingresso","",toUSD(OB_COMBO,"MXN")); rem-=OB_COMBO;}
-      else if(rem>=OB_ING){pushN("FEO - Ingresso","",toUSD(OB_ING,"MXN")); rem-=OB_ING;}
-      if(rem===OB_CALC){pushN("FEO - Calculadora","",toUSD(OB_CALC,"MXN")); rem=0;}
+      if(rem>=OB_COMBO){pushN("FEO - Combo Calculadora + Ingresso","",OB_COMBO/mxnRate(d)); rem-=OB_COMBO;}
+      else if(rem>=OB_ING){pushN("FEO - Ingresso","",OB_ING/mxnRate(d)); rem-=OB_ING;}
+      if(rem===OB_CALC){pushN("FEO - Calculadora","",OB_CALC/mxnRate(d)); rem=0;}
       // rem>0: combinação inesperada, ignorar sobra
     } else {
       // Formato antigo: itens em JSON data.fees[0].amount
@@ -18377,7 +18396,7 @@ function parseWhopRows(sheetJ){
       if(!items.length) items=[{title:r["data.product.title"]||"",price:totalMXN}];
       for(const item of items){
         const t=(item.title||"").trim().toUpperCase();
-        const itemUSD=toUSD(parseFloat(item.price)||totalMXN,"MXN");
+        const itemUSD=(parseFloat(item.price)||totalMXN)/mxnRate(d);
         let productName,offerCode;
         if(t.includes("CHECKOUT")||t===""||t.includes("PLANILLA")){productName="FEO - Planilla Finanzas en Ordem";offerCode="mwwdt723";}
         else if(t.includes("COMBO")){productName="FEO - Combo Calculadora + Ingresso";offerCode="";}
@@ -18482,7 +18501,7 @@ function parseWhopAutoRows(sheetJ){
     const name="";
     const totalRaw=parseFloat((r["data.total"]||"0").replace(",","."))||0;
     const currency=(r["data.currency"]||"usd").toLowerCase();
-    const totalUSD=currency==="mxn"?totalRaw/18:totalRaw;
+    const totalUSD=currency==="mxn"?totalRaw/mxnRate(d):totalRaw;
     const urlRaw=r["URL"]||"";
     // xcod pode estar no parâmetro xcod= ou no próprio URL com hQwK21wXxR
     let xcod="";
