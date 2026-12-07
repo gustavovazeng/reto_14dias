@@ -18493,7 +18493,12 @@ function parseWhopAutoRows(sheetJ){
   const seenPayIds=new Set(); // dedup por data.id (mesmo payment duplicado na planilha)
   for(const r of parseSheetFirstWins(sheetJ)){
     if((r["type"]||"")!=="payment.succeeded") continue;
-    const prod=(r["data.product.title"]||"").trim();
+    // Detecta sub-formato pelo valor de data.total:
+    // Formato antigo (≤ row ~2994): data.total=valor numérico, data.currency=moeda, data.product.title=nome produto
+    // Formato novo  (≥ row ~2995): data.total=moeda (string), data.currency=valor, data.product.id=nome produto, data.amount=email
+    // (o novo header re-ordena colunas mas parseSheetFirstWins usa só o 1º header → mapeamento deslocado)
+    const isNewFmt=isNaN(parseFloat((r["data.total"]||"").replace(",",".")));
+    const prod=isNewFmt?(r["data.product.id"]||"").trim():(r["data.product.title"]||"").trim();
     if(!prod.includes("Reto")) continue;
     // Dedup: pula linhas com payment ID já visto
     const payId=(r["data.id"]||"").trim();
@@ -18502,23 +18507,31 @@ function parseWhopAutoRows(sheetJ){
     const ms=new Date(paidAt).getTime(); if(!ms||isNaN(ms)) continue;
     const d=new Date(ms-6*60*60*1000).toISOString().split("T")[0];
     if(!d||d<"2020-01-01") continue;
-    const email=(r["data.user.email"]||"").toLowerCase().trim();
-    const phone=(r["data.customer_phone"]||r["data.metadata.phone"]||"").replace(/\D/g,"");
+    const email=isNewFmt?(r["data.amount"]||"").toLowerCase().trim():(r["data.user.email"]||"").toLowerCase().trim();
+    const phone=isNewFmt?"":(r["data.customer_phone"]||r["data.metadata.phone"]||"").replace(/\D/g,"");
     const name="";
-    const totalRaw=parseFloat((r["data.total"]||"0").replace(",","."))||0;
-    const currency=(r["data.currency"]||"usd").toLowerCase();
+    const totalRaw=isNewFmt?parseFloat((r["data.currency"]||"0").replace(",","."))||0:parseFloat((r["data.total"]||"0").replace(",","."))||0;
+    const currency=isNewFmt?(r["data.total"]||"usd").toLowerCase():(r["data.currency"]||"usd").toLowerCase();
     const totalUSD=currency==="mxn"?totalRaw/mxnRate(d):totalRaw;
+    // xcod: formato antigo via URL, formato novo via utm_content (tem _id_ do ad)
     const urlRaw=r["URL"]||"";
-    // xcod pode estar no parâmetro xcod= ou no próprio URL com hQwK21wXxR
     let xcod="";
-    try{
-      const u=new URL(urlRaw);
-      xcod=decodeURIComponent(u.searchParams.get("xcod")||"");
-    }catch(e){
-      const m=urlRaw.match(/[?&]xcod=([^&]*)/);
-      if(m) xcod=decodeURIComponent(m[1]);
+    if(!isNewFmt){
+      try{
+        const u=new URL(urlRaw);
+        xcod=decodeURIComponent(u.searchParams.get("xcod")||"");
+      }catch(e){
+        const m=urlRaw.match(/[?&]xcod=([^&]*)/);
+        if(m) xcod=decodeURIComponent(m[1]);
+      }
     }
-    const adId=extractAdIdFromXcod(xcod)||"";
+    let adId=extractAdIdFromXcod(xcod)||"";
+    // Formato novo: tenta extrair ad ID do utm_content (ex: "...id_120249486429540464")
+    if(!adId&&isNewFmt){
+      const utmContent=r["data.payment.paid_at"]||""; // utm_content mapeado aqui pelo header antigo
+      const mId=utmContent.match(/_id_(\d{15,20})/);
+      if(mId) adId=mId[1];
+    }
     const {platform:_plat,placement:_plac}=extractXcodMeta(xcod);
     // Dedup key: data.id é único por transação
     const orderId=r["data.id"]||"";
@@ -18530,6 +18543,40 @@ function parseWhopAutoRows(sheetJ){
       "Taxa da plataforma":"0","Ad Id":adId,
       _src:"whop-auto",platform:_plat,placement:_plac,
       _orderDate:orderId,offerCode:"",
+    });
+  }
+  return rows;
+}
+
+// Parseia "Kit Orden 365" da aba Whop Automatizado (mesma aba que parseWhopAutoRows)
+// Detecta os dois sub-formatos pela mesma lógica de isNewFmt
+function parseKitOrdenAutoRows(sheetJ){
+  const rows=[];
+  const seenPayIds=new Set();
+  for(const r of parseSheetFirstWins(sheetJ)){
+    if((r["type"]||"")!=="payment.succeeded") continue;
+    const isNewFmt=isNaN(parseFloat((r["data.total"]||"").replace(",",".")));
+    const prod=isNewFmt?(r["data.product.id"]||"").trim():(r["data.product.title"]||"").trim();
+    if(!prod.toUpperCase().includes("KIT ORDEN")) continue;
+    const payId=(r["data.id"]||"").trim();
+    if(payId){if(seenPayIds.has(payId)) continue; seenPayIds.add(payId);}
+    const paidAt=(r["data.paid_at"]||"").trim(); if(!paidAt) continue;
+    const ms=new Date(paidAt).getTime(); if(!ms||isNaN(ms)) continue;
+    const d=new Date(ms-6*60*60*1000).toISOString().split("T")[0];
+    if(!d||d<"2020-01-01") continue;
+    const email=isNewFmt?(r["data.amount"]||"").toLowerCase().trim():(r["data.user.email"]||"").toLowerCase().trim();
+    const phone=isNewFmt?"":(r["data.customer_phone"]||r["data.metadata.phone"]||"").replace(/\D/g,"");
+    const totalRaw=isNewFmt?parseFloat((r["data.currency"]||"0").replace(",","."))||0:parseFloat((r["data.total"]||"0").replace(",","."))||0;
+    const currency=isNewFmt?(r["data.total"]||"usd").toLowerCase():(r["data.currency"]||"usd").toLowerCase();
+    const totalUSD=currency==="mxn"?totalRaw/mxnRate(d):totalRaw;
+    rows.push({
+      "Email":email,"CPF Comprador":"","Telefone":phone,"Nome":"",
+      "Status da compra":"Paga","Data da compra":d,
+      "Nome do produto":"Kit Orden 365",
+      "Valor do produto":totalUSD.toFixed(2),
+      "Taxa da plataforma":"0","Ad Id":"",
+      _src:"whop-kit-orden",platform:"",placement:"",
+      _orderDate:r["data.id"]||"",offerCode:"",
     });
   }
   return rows;
@@ -18840,8 +18887,9 @@ async function loadData(force=false){
       ...allMapaRows.filter(r=>WEBINARIO_OFFERS.has(r.offerCode)),
     ];
 
-    // ── Funil: Reto + Cero + Mapa Ascensión + Cero Downsell + Mapa + Webinário ──
+    // ── Funil: Reto + Kit Orden 365 + Cero + Mapa Ascensión + Cero Downsell + Mapa + Webinário ──
     const retoFunil=retoRows.map(r=>({...r,"Nome do produto":"Finanzas - Reto 14 Dias"}));
+    const kitOrdenFunil=parseKitOrdenAutoRows(whopAutoJ).map(r=>({...r,"Nome do produto":"Kit Orden 365"}));
     const ceroFunil=ceroRows.filter(r=>r.offerCode!=="jh5dbgve").map(r=>({...r,"Nome do produto":"Cero"}));
     const mapaAscUpFunil=mapaAscUpRows.map(r=>({...r,"Nome do produto":"Mapa Ascension Up"}));
     const ceroDownFunil=ceroRows.filter(r=>r.offerCode==="jh5dbgve").map(r=>({...r,"Nome do produto":"Cero Downsell"}));
@@ -18854,7 +18902,7 @@ async function loadData(force=false){
       "Nome do produto":"Cero", "Valor do produto":String(u.totalUSD.toFixed(2)),
       "Ad Id":"", offerCode:"", _src:"whop-cero",
     }));
-    S.funilRows=[...retoFunil,...ceroFunil,...whopCeroFunil,...mapaAscUpFunil,...ceroDownFunil,...mapaFunil,...webinarioFunil];
+    S.funilRows=[...retoFunil,...kitOrdenFunil,...ceroFunil,...whopCeroFunil,...mapaAscUpFunil,...ceroDownFunil,...mapaFunil,...webinarioFunil];
     // Build funilRowsByTemp: link each buyer to temp via their Reto purchase adId→campName
     {
       const buyerTemp={};
@@ -20299,7 +20347,7 @@ function renderAnuncios(){
     let _cCero=0,_cMapa=0;
     for(const ek of campEvKeys){
       const prods=keyToProds.get(ek)||new Set();
-      if(prods.has("cero")||prods.has("mapa_asc")||prods.has("cero_down")) _cCero++;
+      if(prods.has("cero")||prods.has("mapa_asc")||prods.has("cero_down")||prods.has("kit_orden")) _cCero++;
       if(prods.has("mapa")||prods.has("webinario")) _cMapa++;
     }
     campRows.push({campName,spend:cSpend,clicks:cClicks,impressions:cImpr,
@@ -20423,7 +20471,7 @@ function renderAnuncios(){
       let _aCero=0,_aMapa=0;
       for(const ek of adEvKeys){
         const prods=keyToProds.get(ek)||new Set();
-        if(prods.has("cero")||prods.has("mapa_asc")||prods.has("cero_down")) _aCero++;
+        if(prods.has("cero")||prods.has("mapa_asc")||prods.has("cero_down")||prods.has("kit_orden")) _aCero++;
         if(prods.has("mapa")||prods.has("webinario")) _aMapa++;
       }
       rows.push({advCode,adName:dd.metaByAd[advCode]?.adName||advCode,campName:dd.metaByAd[advCode]?.campName||"",spend,clicks,impressions,qtd,valor,igUrl,
@@ -21033,6 +21081,7 @@ function classifyProduct(name, funil){
     return null;
   }
   if(n.includes("RETO")) return "reto";
+  if(n.includes("KIT ORDEN")) return "kit_orden";
   if(n.includes("CERO DOWNSELL")) return "cero_down";
   if(n.includes("CERO")) return "cero";
   if(n.includes("MAPA ASCENSION UP")) return "mapa_asc";
@@ -21051,8 +21100,9 @@ function getFunilSteps(funil){
   ];
   return [
     {id:"reto",      label:"Finanzas - Reto 14 Dias", step:"Entrada (Front-end)", fill:"#1d4ed8", text:"#dbeafe"},
-    {id:"cero",      label:"Cero",                    step:"Upsell 1a",           fill:"#92400e", text:"#fef3c7"},
-    {id:"mapa_asc",  label:"Mapa Ascensión",           step:"Upsell 1b",           fill:"#065f46", text:"#d1fae5"},
+    {id:"kit_orden", label:"Kit Orden 365",            step:"Upsell 1a",           fill:"#0369a1", text:"#e0f2fe"},
+    {id:"cero",      label:"Cero",                    step:"Upsell 1b",           fill:"#92400e", text:"#fef3c7"},
+    {id:"mapa_asc",  label:"Mapa Ascensión",           step:"Upsell 1c",           fill:"#065f46", text:"#d1fae5"},
     {id:"cero_down", label:"Cero Downsell",            step:"Downsell 1",          fill:"#b45309", text:"#fef9c3"},
     {id:"mapa",      label:"Mapa del Inversor",        step:"Upsell 2",            fill:"#14532d", text:"#dcfce7"},
     {id:"webinario", label:"Webinário",                step:"Upsell 2b",           fill:"#7c3aed", text:"#ede9fe"},
@@ -21317,7 +21367,7 @@ function buildFunilData(rows, start, end, funil){
     lucro: totalFat - totalTaxa - (totalSpend*TAXA_IMPOSTO),
     taxaAscensao: (function(){
       // Conta quem comprou qualquer upsell/downsell 1 (Cero, Mapa Ascensión, Cero Downsell)
-      const _up1Ids=new Set(["cero","mapa_asc","cero_down"]);
+      const _up1Ids=new Set(["cero","mapa_asc","cero_down","kit_orden"]);
       if(!manualCount) return 0;
       let cnt=0;
       for(const [,buyer] of buyers){
@@ -21376,13 +21426,14 @@ function renderFunil(){
   const {counts,fat,manualCount,totalFat,totalSpend,roas,ltv,lucro,taxaAscensao,taxaMapa,statusCounts,statusVals}=fd;
 
   const steps=getFunilSteps(funil);
-  const [s0,s1,s2,s3,s4,s5]=steps;
+  const [s0,s1,s2,s3,s4,s5,s6]=steps;
   const cnt0=counts[s0.id]||0;
   const cnt1=s1?counts[s1.id]||0:0;
   const cnt2=s2?counts[s2.id]||0:0;
   const cnt3=s3?counts[s3.id]||0:0;
   const cnt4=s4?counts[s4.id]||0:0;
   const cnt5=s5?counts[s5.id]||0:0;
+  const cnt6=s6?counts[s6.id]||0:0;
   const pct1=cnt0>0?(cnt1/cnt0)*100:0;
   const pct2=cnt1>0?(cnt2/cnt1)*100:0;
 
@@ -21455,6 +21506,45 @@ function renderFunil(){
         <text x="${SW/2}" y="${y2+57}" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="12" fill="${retoStep.text}" opacity="0.9">${retoCnt} compras · ${fBRLShort(fat[retoStep.id]||0)}</text>
         <text x="${SW/2}" y="${y2+76}" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="10" fill="${retoStep.text}" opacity="0.55">${retoPct.toFixed(1)}% dos compradores ${s0.label}</text>`;
     }
+  } else if(s1 && s2 && s3 && s4 && s5 && s6) {
+    // 3 níveis: s0 (full) → [s1|s2|s3|s4] (4 upsells) → [s5|s6] lado a lado
+    const QUAD_GAP=6, PW4=(SW-3*QUAD_GAP)/4, PAIR_GAP=8, PW2=(SW-PAIR_GAP)/2;
+    const y0=0, y1=BH+GAP, y2=2*(BH+GAP);
+    SH=3*(BH+GAP)-GAP;
+    const tot1=cnt1+cnt2+cnt3+cnt4;
+    const pctS1=cnt0>0?(cnt1/cnt0)*100:0;
+    const pctS2=cnt0>0?(cnt2/cnt0)*100:0;
+    const pctS3=cnt0>0?(cnt3/cnt0)*100:0;
+    const pctS4=cnt0>0?(cnt4/cnt0)*100:0;
+    const pctS5=tot1>0?(cnt5/tot1)*100:0;
+    const pctS6=tot1>0?(cnt6/tot1)*100:0;
+    // Linha 0: s0 (full)
+    svgBlocks+=`
+      <rect x="0" y="${y0}" width="${SW}" height="${BH}" rx="10" fill="${s0.fill}" fill-opacity="0.85"/>
+      <text x="${SW/2}" y="${y0+18}" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="10" fill="${s0.text}" opacity="0.65">${s0.step}</text>
+      <text x="${SW/2}" y="${y0+38}" text-anchor="middle" font-family="Sora,sans-serif" font-size="15" font-weight="700" fill="${s0.text}">${s0.label}</text>
+      <text x="${SW/2}" y="${y0+57}" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="12" fill="${s0.text}" opacity="0.9">${cnt0} compras · ${fBRLShort(fat[s0.id]||0)}</text>
+      <text x="${SW/2}" y="${y0+76}" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="10" fill="${s0.text}" opacity="0.55">100%</text>
+      <polygon points="0,${y0+BH} ${SW},${y0+BH} ${SW},${y1} 0,${y1}" fill="rgba(255,255,255,0.04)"/>`;
+    // Linha 1: s1 + s2 + s3 + s4 (4 boxes)
+    [[s1,cnt1,fat[s1.id]||0,pctS1,0],[s2,cnt2,fat[s2.id]||0,pctS2,PW4+QUAD_GAP],[s3,cnt3,fat[s3.id]||0,pctS3,2*(PW4+QUAD_GAP)],[s4,cnt4,fat[s4.id]||0,pctS4,3*(PW4+QUAD_GAP)]].forEach(([s,cnt,sf,pct,ox])=>{
+      svgBlocks+=`
+        <rect x="${ox.toFixed(1)}" y="${y1}" width="${PW4.toFixed(1)}" height="${BH}" rx="10" fill="${s.fill}" fill-opacity="0.85"/>
+        <text x="${(ox+PW4/2).toFixed(1)}" y="${y1+16}" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="8" fill="${s.text}" opacity="0.65">${s.step}</text>
+        <text x="${(ox+PW4/2).toFixed(1)}" y="${y1+34}" text-anchor="middle" font-family="Sora,sans-serif" font-size="11" font-weight="700" fill="${s.text}">${s.label}</text>
+        <text x="${(ox+PW4/2).toFixed(1)}" y="${y1+52}" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="9" fill="${s.text}" opacity="0.9">${cnt} · ${fBRLShort(sf)}</text>
+        <text x="${(ox+PW4/2).toFixed(1)}" y="${y1+70}" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="8" fill="${s.text}" opacity="0.55">${pct.toFixed(1)}%</text>`;
+    });
+    svgBlocks+=`<polygon points="0,${y1+BH} ${SW},${y1+BH} ${SW},${y2} 0,${y2}" fill="rgba(255,255,255,0.04)"/>`;
+    // Linha 2: s5 + s6 (2 boxes)
+    [[s5,cnt5,fat[s5.id]||0,pctS5,0],[s6,cnt6,fat[s6.id]||0,pctS6,PW2+PAIR_GAP]].forEach(([s,cnt,sf,pct,ox])=>{
+      svgBlocks+=`
+        <rect x="${ox.toFixed(1)}" y="${y2}" width="${PW2.toFixed(1)}" height="${BH}" rx="10" fill="${s.fill}" fill-opacity="0.85"/>
+        <text x="${(ox+PW2/2).toFixed(1)}" y="${y2+18}" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="9" fill="${s.text}" opacity="0.65">${s.step}</text>
+        <text x="${(ox+PW2/2).toFixed(1)}" y="${y2+36}" text-anchor="middle" font-family="Sora,sans-serif" font-size="14" font-weight="700" fill="${s.text}">${s.label}</text>
+        <text x="${(ox+PW2/2).toFixed(1)}" y="${y2+54}" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="11" fill="${s.text}" opacity="0.9">${cnt} · ${fBRLShort(sf)}</text>
+        <text x="${(ox+PW2/2).toFixed(1)}" y="${y2+72}" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="10" fill="${s.text}" opacity="0.55">${pct.toFixed(1)}% dos compradores</text>`;
+    });
   } else if(s1 && s2 && s3 && s4 && s5) {
     // 3 níveis: s0 (full) → [s1|s2|s3] (3 upsells) → [s4|s5] lado a lado
     const TRIPLE_GAP=8, PW3=(SW-2*TRIPLE_GAP)/3, PAIR_GAP=8, PW2=(SW-PAIR_GAP)/2;
