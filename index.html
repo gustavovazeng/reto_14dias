@@ -18517,11 +18517,10 @@ function parseWhopAutoRows(sheetJ){
     const ms=new Date(paidAt).getTime(); if(!ms||isNaN(ms)) continue;
     const d=new Date(ms-6*60*60*1000).toISOString().split("T")[0];
     if(!d||d<"2020-01-01") continue;
-    const email=isNewFmt?(r["data.amount"]||"").toLowerCase().trim():(r["data.user.email"]||"").toLowerCase().trim();
-    const phone=isNewFmt?"":(r["data.customer_phone"]||r["data.metadata.phone"]||"").replace(/\D/g,"");
-    // Dedup por email+data ou telefone+data (mesmo comprador, pay_ids diferentes)
-    if(email){const k=email+"||"+d; if(seenEmails.has(k)) continue; seenEmails.add(k);}
-    if(phone){const k=phone+"||"+d; if(seenPhones.has(k)) continue; seenPhones.add(k);}
+    // Email: tenta múltiplas colunas — o mapeamento varia entre formato antigo e novo
+    const _emailCandidates=[r["data.user.email"],r["data.amount"],r["data.customer.email"]];
+    const email=(_emailCandidates.find(v=>v&&String(v).includes("@"))||"").toLowerCase().trim();
+    const phone=(r["data.customer_phone"]||r["data.metadata.phone"]||"").replace(/\D/g,"");
     const name="";
     const totalRaw=isNewFmt?parseFloat((r["data.currency"]||"0").replace(",","."))||0:parseFloat((r["data.total"]||"0").replace(",","."))||0;
     const currency=isNewFmt?(r["data.total"]||"usd").toLowerCase():(r["data.currency"]||"usd").toLowerCase();
@@ -18567,7 +18566,6 @@ function parseWhopAutoRows(sheetJ){
     if(!acc.find(x=>x._dedupKey===key)){ r._dedupKey=key; acc.push(r); }
     return acc;
   },[]);
-  console.log("[parseWhopAutoRows] rows antes dedup:",rows.length,"→ depois:",deduped.length);
   return deduped;
 }
 
@@ -18589,8 +18587,9 @@ function parseKitOrdenAutoRows(sheetJ){
     const ms=new Date(paidAt).getTime(); if(!ms||isNaN(ms)) continue;
     const d=new Date(ms-6*60*60*1000).toISOString().split("T")[0];
     if(!d||d<"2020-01-01") continue;
-    const email=isNewFmt?(r["data.amount"]||"").toLowerCase().trim():(r["data.user.email"]||"").toLowerCase().trim();
-    const phone=isNewFmt?"":(r["data.customer_phone"]||r["data.metadata.phone"]||"").replace(/\D/g,"");
+    const _emailCandidates=[r["data.user.email"],r["data.amount"],r["data.customer.email"]];
+    const email=(_emailCandidates.find(v=>v&&String(v).includes("@"))||"").toLowerCase().trim();
+    const phone=(r["data.customer_phone"]||r["data.metadata.phone"]||"").replace(/\D/g,"");
     if(email){const k=email+"||"+d; if(seenEmails.has(k)) continue; seenEmails.add(k);}
     if(phone){const k=phone+"||"+d; if(seenPhones.has(k)) continue; seenPhones.add(k);}
     const totalRaw=isNewFmt?parseFloat((r["data.currency"]||"0").replace(",","."))||0:parseFloat((r["data.total"]||"0").replace(",","."))||0;
@@ -18851,7 +18850,6 @@ async function loadData(force=false){
       }
       return true;
     });
-    console.log("[dedup] _retoRaw:",_retoRaw.length,"→ retoRows após dedup:",retoRows.length);
     // ── Upsell Cero via Whop: cross-match por email/telefone com retoRows ──
     const _retoEmails=new Set(retoRows.map(r=>(r["Email"]||"").toLowerCase()).filter(Boolean));
     const _retoPhones=new Set(retoRows.map(r=>(r["Telefone"]||"").replace(/\D/g,"")).filter(Boolean));
