@@ -18558,7 +18558,17 @@ function parseWhopAutoRows(sheetJ){
       _orderDate:orderId,offerCode:"",
     });
   }
-  return rows;
+  // Dedup final por email+data (igual ao reduce do Hotmart) — garante que duplicatas
+  // com pay_ids diferentes mas mesmo comprador/dia não sejam contadas duas vezes
+  const deduped=rows.reduce((acc,r)=>{
+    const em=r["Email"]&&r["Email"].includes("@")?r["Email"]:"";
+    const quem=em||r["Telefone"]||"";
+    const key=quem?quem+"|"+r["Data da compra"]:r["Data da compra"];
+    if(!acc.find(x=>x._dedupKey===key)){ r._dedupKey=key; acc.push(r); }
+    return acc;
+  },[]);
+  console.log("[parseWhopAutoRows] rows antes dedup:",rows.length,"→ depois:",deduped.length);
+  return deduped;
 }
 
 // Parseia "Kit Orden 365" da aba Whop Automatizado (mesma aba que parseWhopAutoRows)
@@ -18841,6 +18851,7 @@ async function loadData(force=false){
       }
       return true;
     });
+    console.log("[dedup] _retoRaw:",_retoRaw.length,"→ retoRows após dedup:",retoRows.length);
     // ── Upsell Cero via Whop: cross-match por email/telefone com retoRows ──
     const _retoEmails=new Set(retoRows.map(r=>(r["Email"]||"").toLowerCase()).filter(Boolean));
     const _retoPhones=new Set(retoRows.map(r=>(r["Telefone"]||"").replace(/\D/g,"")).filter(Boolean));
