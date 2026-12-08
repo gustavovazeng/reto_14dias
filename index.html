@@ -7494,15 +7494,21 @@ function parseHotmartRows(sheetJ){
 // ── parseWhopRows: converte CSV do Whop para o mesmo formato do parseHotmartRows ─────────────────
 function parseWhopRows(sheetJ){
   const rows=[];
+  const seenPaidAts=new Set(); // dedup por timestamp
+  const seenEmails=new Set();  // dedup por email+data
+  const seenPhones=new Set();  // dedup por telefone+data
   for(const r of parseSheetFirstWins(sheetJ)){
     if((r["data.substatus"]||"")!=="succeeded") continue;
     const paidAt=r["data.paid_at"]||""; if(!paidAt) continue;
+    if(seenPaidAts.has(paidAt)) continue; seenPaidAts.add(paidAt);
     // Converte UTC → UTC-6 (México)
     const ms=new Date(paidAt).getTime(); if(!ms||isNaN(ms)) continue;
     const d=new Date(ms-6*60*60*1000).toISOString().split("T")[0];
     if(!d||d<"2020-01-01") continue; // filtra linhas de exemplo (1970)
     const email=(r["data.user.email"]||"").toLowerCase().trim();
     const phone=(r["data.member.phone"]||r["data.customer_phone"]||"").replace(/\D/g,"");
+    if(email){const k=email+"||"+d; if(seenEmails.has(k)) continue; seenEmails.add(k);}
+    if(phone){const k=phone+"||"+d; if(seenPhones.has(k)) continue; seenPhones.add(k);}
     const name=r["data.user.name"]||r["data.user.username"]||"";
     // ── Extrai xcod da coluna url para UTMs ──
     const urlRaw=r["url"]||"";
@@ -18419,9 +18425,11 @@ function parseWhopRows(sheetJ){
 // ── parseWhopRetoRows: converte Vendas Whop - Reto para o formato do parseHotmartRows ────────────
 function parseWhopRetoRows(sheetJ){
   const rows=[];
+  const seenPaidAts=new Set(); // dedup por timestamp (paidAt é único por transação)
   for(const r of parseSheetFirstWins(sheetJ)){
     if((r["Sub status"]||"")!=="succeeded") continue;
     const paidAt=(r["Paid at"]||"").trim(); if(!paidAt) continue;
+    if(seenPaidAts.has(paidAt)) continue; seenPaidAts.add(paidAt);
     // "2026-11-04 15:52:23 -0300" → ISO 8601 com offset → UTC-6 (México)
     const isoStr=paidAt.replace(/^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}) ([+-])(\d{2})(\d{2})$/,"$1T$2$3$4:$5");
     const ms=new Date(isoStr).getTime(); if(!ms||isNaN(ms)) continue;
@@ -18490,7 +18498,9 @@ function parseWhopAutoRows(sheetJ){
   // Moeda: data.currency "mxn" ou "usd" → converte para USD
   // Ad ID: xcod com separador hQwK21wXxR na coluna URL
   const rows=[];
-  const seenPayIds=new Set(); // dedup por data.id (mesmo payment duplicado na planilha)
+  const seenPayIds=new Set();   // dedup por pay_id
+  const seenEmails=new Set();   // dedup por email+data
+  const seenPhones=new Set();   // dedup por telefone+data
   for(const r of parseSheetFirstWins(sheetJ)){
     if((r["type"]||"")!=="payment.succeeded") continue;
     // Detecta sub-formato pelo valor de data.total:
@@ -18500,7 +18510,7 @@ function parseWhopAutoRows(sheetJ){
     const isNewFmt=isNaN(parseFloat((r["data.total"]||"").replace(",",".")));
     const prod=isNewFmt?(r["data.product.id"]||"").trim():(r["data.product.title"]||"").trim();
     if(!prod.includes("Reto")) continue;
-    // Dedup: pula linhas com payment ID já visto
+    // Dedup por pay_id
     const payId=(r["data.id"]||"").trim();
     if(payId){if(seenPayIds.has(payId)) continue; seenPayIds.add(payId);}
     const paidAt=(r["data.paid_at"]||"").trim(); if(!paidAt) continue;
@@ -18509,6 +18519,9 @@ function parseWhopAutoRows(sheetJ){
     if(!d||d<"2020-01-01") continue;
     const email=isNewFmt?(r["data.amount"]||"").toLowerCase().trim():(r["data.user.email"]||"").toLowerCase().trim();
     const phone=isNewFmt?"":(r["data.customer_phone"]||r["data.metadata.phone"]||"").replace(/\D/g,"");
+    // Dedup por email+data ou telefone+data (mesmo comprador, pay_ids diferentes)
+    if(email){const k=email+"||"+d; if(seenEmails.has(k)) continue; seenEmails.add(k);}
+    if(phone){const k=phone+"||"+d; if(seenPhones.has(k)) continue; seenPhones.add(k);}
     const name="";
     const totalRaw=isNewFmt?parseFloat((r["data.currency"]||"0").replace(",","."))||0:parseFloat((r["data.total"]||"0").replace(",","."))||0;
     const currency=isNewFmt?(r["data.total"]||"usd").toLowerCase():(r["data.currency"]||"usd").toLowerCase();
@@ -18553,6 +18566,8 @@ function parseWhopAutoRows(sheetJ){
 function parseKitOrdenAutoRows(sheetJ){
   const rows=[];
   const seenPayIds=new Set();
+  const seenEmails=new Set();
+  const seenPhones=new Set();
   for(const r of parseSheetFirstWins(sheetJ)){
     if((r["type"]||"")!=="payment.succeeded") continue;
     const isNewFmt=isNaN(parseFloat((r["data.total"]||"").replace(",",".")));
@@ -18566,6 +18581,8 @@ function parseKitOrdenAutoRows(sheetJ){
     if(!d||d<"2020-01-01") continue;
     const email=isNewFmt?(r["data.amount"]||"").toLowerCase().trim():(r["data.user.email"]||"").toLowerCase().trim();
     const phone=isNewFmt?"":(r["data.customer_phone"]||r["data.metadata.phone"]||"").replace(/\D/g,"");
+    if(email){const k=email+"||"+d; if(seenEmails.has(k)) continue; seenEmails.add(k);}
+    if(phone){const k=phone+"||"+d; if(seenPhones.has(k)) continue; seenPhones.add(k);}
     const totalRaw=isNewFmt?parseFloat((r["data.currency"]||"0").replace(",","."))||0:parseFloat((r["data.total"]||"0").replace(",","."))||0;
     const currency=isNewFmt?(r["data.total"]||"usd").toLowerCase():(r["data.currency"]||"usd").toLowerCase();
     const totalUSD=currency==="mxn"?totalRaw/mxnRate(d):totalRaw;
@@ -18798,11 +18815,32 @@ async function loadData(force=false){
     // Filtro de oferta: a partir de 24/08/2026 o campo offerCode passou a ser preenchido.
     // Só considerar linhas sem código (dados antigos) ou com código "gsi35uek".
     const RETO_OFFERS=new Set(["gsi35uek","n85u013k"]);
-    const retoRows=[
+    const _retoRaw=[
       ...parseHotmartRows(retoJ).filter(r=>!r.offerCode||RETO_OFFERS.has(r.offerCode)),
       ...parseWhopRetoRows(whopRetoJ),
       ...parseWhopAutoRows(whopAutoJ),
     ];
+    // Dedup cross-source: mesma venda pode aparecer em múltiplas abas
+    // Chave: (email||telefone)+data — deduplicar por email OU telefone+data
+    const _seenCrossEmail=new Set();
+    const _seenCrossPhone=new Set();
+    const retoRows=_retoRaw.filter(r=>{
+      const d=r["Data da compra"]||"";
+      const email=(r["Email"]||"").toLowerCase().trim();
+      const phone=(r["Telefone"]||"").replace(/\D/g,"");
+      // Verifica se já vimos este comprador nessa data (por email ou telefone)
+      if(email){
+        const k=email+"||"+d;
+        if(_seenCrossEmail.has(k)) return false;
+        _seenCrossEmail.add(k);
+      }
+      if(phone){
+        const k=phone+"||"+d;
+        if(_seenCrossPhone.has(k)) return false;
+        _seenCrossPhone.add(k);
+      }
+      return true;
+    });
     // ── Upsell Cero via Whop: cross-match por email/telefone com retoRows ──
     const _retoEmails=new Set(retoRows.map(r=>(r["Email"]||"").toLowerCase()).filter(Boolean));
     const _retoPhones=new Set(retoRows.map(r=>(r["Telefone"]||"").replace(/\D/g,"")).filter(Boolean));
@@ -19156,7 +19194,17 @@ async function loadData(force=false){
       const _whopAllRows=parseWhopRows(feoWhopJ);
       const _whopMainRows=_whopAllRows.filter(r=>r["Nome do produto"]==="FEO - Planilla Finanzas en Ordem");
       const _whopBumpRows=_whopAllRows.filter(r=>r["Nome do produto"]!=="FEO - Planilla Finanzas en Ordem");
-      const feoRows=[...parseHotmartRows(feoVendasJ),..._whopMainRows];
+      // Dedup cross-source: mesma venda pode aparecer em Hotmart e Whop
+      const _feoRaw=[...parseHotmartRows(feoVendasJ),..._whopMainRows];
+      const _feoSeenEmail=new Set(), _feoSeenPhone=new Set();
+      const feoRows=_feoRaw.filter(r=>{
+        const d=r["Data da compra"]||"";
+        const email=(r["Email"]||"").toLowerCase().trim();
+        const phone=(r["Telefone"]||"").replace(/\D/g,"");
+        if(email){const k=email+"||"+d; if(_feoSeenEmail.has(k)) return false; _feoSeenEmail.add(k);}
+        if(phone){const k=phone+"||"+d; if(_feoSeenPhone.has(k)) return false; _feoSeenPhone.add(k);}
+        return true;
+      });
       // Reto upsell: só oferta 2fhj5a20 — parse antecipado para atribuição por campanha
       const FEO_RETO_OFFER="2fhj5a20";
       const feoRetoRows=parseHotmartRows(feoRetoJ).filter(r=>r.offerCode===FEO_RETO_OFFER);
