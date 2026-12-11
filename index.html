@@ -18548,7 +18548,9 @@ function parseWhopAutoRows(sheetJ){
     // Email: tenta múltiplas colunas — o mapeamento varia entre formato antigo e novo
     const _emailCandidates=[r["data.user.email"],r["data.amount"],r["data.customer.email"]];
     const email=(_emailCandidates.find(v=>v&&String(v).includes("@"))||"").toLowerCase().trim();
-    const phone=(r["data.customer_phone"]||r["data.metadata.phone"]||"").replace(/\D/g,"");
+    // Formato novo: colunas deslocadas — o telefone cai em "data.user.email" (e data.customer_phone traz o ID do produto, que NÃO é telefone)
+    const _phoneRaw=isNewFmt?(String(r["data.user.email"]||"").includes("@")?"":(r["data.user.email"]||"")):(r["data.customer_phone"]||r["data.metadata.phone"]||"");
+    const phone=String(_phoneRaw).replace(/\D/g,"");
     const name="";
     const totalRaw=isNewFmt?parseFloat((r["data.currency"]||"0").replace(",","."))||0:parseFloat((r["data.total"]||"0").replace(",","."))||0;
     const currency=isNewFmt?(r["data.total"]||"usd").toLowerCase():(r["data.currency"]||"usd").toLowerCase();
@@ -18627,7 +18629,8 @@ function parseKitOrdenAutoRows(sheetJ){
     if(!d||d<"2020-01-01") continue;
     const _emailCandidates=[r["data.user.email"],r["data.amount"],r["data.customer.email"]];
     const email=(_emailCandidates.find(v=>v&&String(v).includes("@"))||"").toLowerCase().trim();
-    const phone=(r["data.customer_phone"]||r["data.metadata.phone"]||"").replace(/\D/g,"");
+    const _phoneRaw=isNewFmt?(String(r["data.user.email"]||"").includes("@")?"":(r["data.user.email"]||"")):(r["data.customer_phone"]||r["data.metadata.phone"]||"");
+    const phone=String(_phoneRaw).replace(/\D/g,"");
     if(email){const k=email+"||"+d; if(seenEmails.has(k)) continue; seenEmails.add(k);}
     if(phone){const k=phone+"||"+d; if(seenPhones.has(k)) continue; seenPhones.add(k);}
     const totalRaw=isNewFmt?parseFloat((r["data.currency"]||"0").replace(",","."))||0:parseFloat((r["data.total"]||"0").replace(",","."))||0;
