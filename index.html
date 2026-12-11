@@ -7494,53 +7494,81 @@ function parseHotmartRows(sheetJ){
 // ── parseWhopRows: converte CSV do Whop para o mesmo formato do parseHotmartRows ─────────────────
 function parseWhopRows(sheetJ){
   const rows=[];
-  const seenPaidAts=new Set(); // dedup por timestamp
-  const seenEmails=new Set();  // dedup por email+data
-  const seenPhones=new Set();  // dedup por telefone+data
+  const seenPaidAts=new Set();
+  const seenEmails=new Set();
+  const seenPhones=new Set();
   for(const r of parseSheetFirstWins(sheetJ)){
-    if((r["data.substatus"]||"")!=="succeeded") continue;
+    // Suporta formato novo (data.status=paid / type=payment.succeeded) e antigo (data.substatus=succeeded)
+    const isNew=(r["data.status"]||"")==="paid"||(r["type"]||"")==="payment.succeeded";
+    const isOld=(r["data.substatus"]||"")==="succeeded";
+    if(!isNew&&!isOld) continue;
     const paidAt=r["data.paid_at"]||""; if(!paidAt) continue;
     if(seenPaidAts.has(paidAt)) continue; seenPaidAts.add(paidAt);
-    // Converte UTC → UTC-6 (México)
     const ms=new Date(paidAt).getTime(); if(!ms||isNaN(ms)) continue;
     const d=new Date(ms-6*60*60*1000).toISOString().split("T")[0];
-    if(!d||d<"2020-01-01") continue; // filtra linhas de exemplo (1970)
-    const email=(r["data.user.email"]||"").toLowerCase().trim();
-    const phone=(r["data.member.phone"]||r["data.customer_phone"]||"").replace(/\D/g,"");
+    if(!d||d<"2020-01-01") continue;
+    // ── Email e telefone (formato antigo: email fica na coluna metadata.phone) ──
+    let email=(r["data.user.email"]||"").toLowerCase().trim();
+    const metaPhone=r["data.metadata.phone"]||r["data.payment.metadata.phone"]||r["data.member.phone"]||r["data.customer_phone"]||"";
+    if(!email&&metaPhone.includes("@")) email=metaPhone.toLowerCase().trim();
+    const phone=(metaPhone.includes("@")?"":metaPhone).replace(/\D/g,"");
     if(email){const k=email+"||"+d; if(seenEmails.has(k)) continue; seenEmails.add(k);}
     if(phone){const k=phone+"||"+d; if(seenPhones.has(k)) continue; seenPhones.add(k);}
     const name=r["data.user.name"]||r["data.user.username"]||"";
-    // ── Extrai xcod da coluna url para UTMs ──
-    const urlRaw=r["url"]||"";
-    let whopXcod="";
-    if(urlRaw){
-      try{
-        const urlObj=new URL(urlRaw);
-        whopXcod=decodeURIComponent(urlObj.searchParams.get("xcod")||"");
-      }catch(e){
-        const m=urlRaw.match(/[?&]xcod=([^&]*)/);
-        if(m) whopXcod=decodeURIComponent(m[1]);
+    // ── Ad ID: sck pipe-delimitado (novo) ou xcod via URL (antigo) ──
+    let adId="",_plat="",_plac="";
+    const sckRaw=r["data.metadata.sck"]||"";
+    if(sckRaw&&sckRaw.includes("|")){
+      const sp=sckRaw.split("|");
+      adId=sp[5]||"";
+      _plat=sp[1]||"";
+      _plac=sp[8]||"";
+    } else {
+      const urlRaw=r["URL"]||r["url"]||"";
+      let whopXcod="";
+      if(urlRaw){
+        try{
+          const urlObj=new URL(urlRaw);
+          whopXcod=decodeURIComponent(urlObj.searchParams.get("xcod")||"");
+        }catch(e){
+          const m=urlRaw.match(/[?&]xcod=([^&]*)/);
+          if(m) whopXcod=decodeURIComponent(m[1]);
+        }
       }
+      adId=extractAdIdFromXcod(whopXcod)||"";
+      const meta=extractXcodMeta(whopXcod);
+      _plat=meta.platform||"";
+      _plac=meta.placement||"";
     }
-    const adId=extractAdIdFromXcod(whopXcod)||"";
-    const {platform:_plat,placement:_plac}=extractXcodMeta(whopXcod);
-    // ── Extrai itens do checkout (JSON em data.fees[0].amount) ──
+    // ── Valor total: formato novo usa data.total/data.currency (às vezes swapped); antigo usa fees ──
+    let totalAmt=0,currCode="MXN";
+    if(isNew){
+      const rawTotal=r["data.total"]||"";
+      const rawCurr=r["data.currency"]||"";
+      if(!isNaN(parseFloat(rawTotal))&&isNaN(parseFloat(rawCurr))){
+        totalAmt=parseFloat(rawTotal.replace(",","."))||0; currCode=(rawCurr||"mxn").toUpperCase();
+      } else if(!isNaN(parseFloat(rawCurr))&&isNaN(parseFloat(rawTotal))){
+        totalAmt=parseFloat(rawCurr.replace(",","."))||0; currCode=(rawTotal||"mxn").toUpperCase();
+      } else {
+        totalAmt=parseFloat(rawTotal.replace(",","."))||parseFloat(rawCurr.replace(",","."))||0; currCode="MXN";
+      }
+    } else {
+      const f1a=(r["data.fees[1].amount"]||"").trim();
+      const f1c=(r["data.fees[1].currency"]||"").trim();
+      totalAmt=parseFloat(f1a.replace(",","."))||parseFloat(f1c.replace(",","."))||0;
+    }
+    // ── Itens do checkout (formato antigo tem JSON em fees[0]; novo usa product.title direto) ──
     const f0a=(r["data.fees[0].amount"]||"").trim();
     let items=[];
-    if(f0a.startsWith("[")){try{items=JSON.parse(f0a);}catch(e){}}
-    // ── Valor total MXN: fees[1].amount (compra simples) ou fees[1].currency (OB) ──
-    const f1a=(r["data.fees[1].amount"]||"").trim();
-    const f1c=(r["data.fees[1].currency"]||"").trim();
-    let totalMXN=parseFloat(f1a.replace(",","."))||0;
-    if(!totalMXN) totalMXN=parseFloat(f1c.replace(",","."))||0;
-    if(!items.length) items=[{title:r["data.product.title"]||"",price:totalMXN}];
+    if(f0a.startsWith("[")){ try{items=JSON.parse(f0a);}catch(e){} }
+    if(!items.length) items=[{title:r["data.product.title"]||"",price:totalAmt}];
     for(const item of items){
       const t=(item.title||"").trim().toUpperCase();
-      const itemPrice=parseFloat(item.price)||totalMXN;
-      const itemUSD=toUSD(itemPrice,"MXN",d);
+      const itemPrice=parseFloat(item.price)||totalAmt;
+      const itemUSD=toUSD(itemPrice,currCode,d);
       let productName,offerCode;
-      if(t.includes("CHECKOUT")||t===""||t.includes("PLANILLA")){
-        productName="FEO - Planilla Finanzas en Ordem"; offerCode="mwwdt723"; // 85pesos
+      if(t.includes("CHECKOUT")||t===""||t.includes("PLANILLA")||t.includes("FINANZAS")){
+        productName="FEO - Planilla Finanzas en Ordem"; offerCode="mwwdt723";
       } else if(t.includes("COMBO")){
         productName="FEO - Combo Calculadora + Ingresso"; offerCode="";
       } else if(t.includes("INGRES")){
@@ -18540,11 +18568,21 @@ function parseWhopAutoRows(sheetJ){
     let adId=extractAdIdFromXcod(xcod)||"";
     // Formato novo: tenta extrair ad ID do utm_content (ex: "...id_120249486429540464")
     if(!adId&&isNewFmt){
-      const utmContent=r["data.payment.paid_at"]||""; // utm_content mapeado aqui pelo header antigo
-      const mId=utmContent.match(/_id_(\d{15,20})/);
+      const utmContent=r["data.payment.paid_at"]||""; // utm_content (anúncio) mapeado aqui pelo header antigo
+      // Dois formatos: "nome_id_<adId>" (B Ready/FEO) e "nome|<adId>" (Reto 14 Días)
+      const mId=utmContent.match(/_id_(\d{15,20})/)||utmContent.match(/\|(\d{15,20})\s*$/);
       if(mId) adId=mId[1];
     }
-    const {platform:_plat,placement:_plac}=extractXcodMeta(xcod);
+    let {platform:_plat,placement:_plac}=extractXcodMeta(xcod);
+    if(isNewFmt&&!_plac){
+      // Formato novo do Reto: placement na última coluna (ex.: "Facebook_Mobile_Reels")
+      const pl=(r["data.payment.user.email"]||"").trim();
+      if(pl&&!pl.includes("@")&&!pl.includes("{{")){
+        _plac=pl;
+        const p=pl.toLowerCase();
+        _plat=p.includes("instagram")?"instagram":p.includes("facebook")?"facebook":p.includes("messenger")?"messenger":p.includes("audience")?"audience_network":p.includes("thread")?"threads":pl;
+      }
+    }
     // Dedup key: data.id é único por transação
     const orderId=r["data.id"]||"";
     rows.push({
