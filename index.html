@@ -18395,8 +18395,34 @@ function parseWhopRows(sheetJ){
         if(m) whopXcod=decodeURIComponent(m[1]);
       }
     }
-    const adId=extractAdIdFromXcod(whopXcod)||"";
-    const {platform:_plat,placement:_plac}=extractXcodMeta(whopXcod);
+    let adId=extractAdIdFromXcod(whopXcod)||"";
+    let {platform:_plat,placement:_plac}=extractXcodMeta(whopXcod);
+    if(!adId){
+      // Formato atual da planilha (sem URL): ID do anúncio em utm_content ("nome_id_<adId>")
+      // e posicionamento em utm_source ("FBAds_<placement>"); formato intermediário: sck "a|b|c|d|e|<adId>|..."
+      const _utmC=r["data.metadata.utm_content"]||"";
+      const _mUtm=_utmC.match(/_id_(\d{15,20})/);
+      if(_mUtm){
+        adId=_mUtm[1];
+        const _pl=(r["data.metadata.utm_source"]||"").trim().replace(/^FBAds_/i,"");
+        if(_pl&&!_pl.includes("{{")){
+          _plac=_pl;
+          const p=_pl.toLowerCase();
+          _plat=p.includes("instagram")?"instagram":p.includes("facebook")?"facebook":p.includes("messenger")?"messenger":p.includes("audience")?"audience_network":p.includes("thread")?"threads":_pl;
+        }
+      } else {
+        const _sck=r["data.metadata.sck"]||"";
+        if(_sck.includes("|")){
+          const sp=_sck.split("|");
+          const cand=(sp[5]||"").trim();
+          if(/^\d{15,20}$/.test(cand)){
+            adId=cand; _plac=sp[8]||"";
+            const p=(sp[8]||"").toLowerCase();
+            _plat=p.includes("instagram")?"instagram":p.includes("facebook")?"facebook":(sp[1]||"").toLowerCase()==="fb"?"facebook":"";
+          }
+        }
+      }
+    }
     const push=(productName,offerCode,priceUSD)=>rows.push({
       "Email":email,"CPF Comprador":"","Telefone":phone,"Nome":name,
       "Status da compra":"Paga","Data da compra":d,
