@@ -7518,7 +7518,19 @@ function parseWhopRows(sheetJ){
     // ── Ad ID: sck pipe-delimitado (novo) ou xcod via URL (antigo) ──
     let adId="",_plat="",_plac="";
     const sckRaw=r["data.metadata.sck"]||"";
-    if(sckRaw&&sckRaw.includes("|")){
+    // Formato atual: ID do anúncio em utm_content ("nome_id_<adId>") e posicionamento em utm_source ("FBAds_<placement>")
+    const _utmC=r["data.metadata.utm_content"]||"";
+    const _mUtm=_utmC.match(/_id_(\d{15,20})/);
+    if(_mUtm){
+      adId=_mUtm[1];
+      const _src=(r["data.metadata.utm_source"]||"").trim();
+      const _pl=_src.replace(/^FBAds_/i,"");
+      if(_pl&&!_pl.includes("{{")){
+        _plac=_pl;
+        const p=_pl.toLowerCase();
+        _plat=p.includes("instagram")?"instagram":p.includes("facebook")?"facebook":p.includes("messenger")?"messenger":p.includes("audience")?"audience_network":p.includes("thread")?"threads":_pl;
+      }
+    } else if(sckRaw&&sckRaw.includes("|")){
       const sp=sckRaw.split("|");
       adId=sp[5]||"";
       _plat=sp[1]||"";
