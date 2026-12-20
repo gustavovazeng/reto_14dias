@@ -17746,6 +17746,7 @@ const SHEET_MAPA_ASC_RETO = "Vendas Hotmart - Mapa Ascensao"; // webinário (ofe
 const SHEET_WHOP_RETO     = "Vendas Whop - Reto";
 const SHEET_WHOP_CERO     = "Vendas Whop - Cero";   // upsell Cero via Whop
 const SHEET_WHOP_AUTO     = "Vendas Whop - Automatizado"; // webhook checkoutbuilder (múlt. produtos)             // nova plataforma (USD, sem OB)
+const SHEET_KIT_HOTMART   = "Vendas hotmart - Kit 365";   // Kit Orden 365 (upsell 1) agora vendido via Hotmart
 
 // Mapeamento do funil — ordem importa
 // Funil: Finanzas - Reto 14 Dias (front-end) → Cero (upsell 1) → Mapa del Inversor (upsell 2)
@@ -18647,6 +18648,62 @@ function parseWhopAutoRows(sheetJ){
   return deduped;
 }
 
+// Parseia a aba "Vendas hotmart - Kit 365". A aba mistura DOIS formatos, cada um com seu próprio
+// cabeçalho no meio da planilha: (1) exportação manual da Hotmart em espanhol ("Nombre del Producto"…)
+// e (2) webhook ("data.product.name"…). Cada bloco usa o cabeçalho que vem logo acima dele, então
+// quando o formato mudar basta o novo cabeçalho aparecer na aba. Tudo é normalizado para o formato
+// do webhook e passa pelo mesmo parseHotmartRows (mesmo xcod/sck, e-mail/telefone, dedup).
+function parseKitOrdenHotmartRows(sheetJ){
+  const W=["data.product.name","data.purchase.order_date","data.purchase.approved_date","data.purchase.status","data.purchase.offer.code","data.purchase.price.value","data.purchase.price.currency_value","data.purchase.origin.xcod","data.purchase.origin.sck","data.buyer.name","data.buyer.first_name","data.buyer.last_name","data.buyer.email","data.buyer.checkout_phone"];
+  const stES=s=>{
+    const t=String(s||"").trim().toLowerCase();
+    if(/^(aprobad|complet)/.test(t)) return "APPROVED";
+    if(/^(reembols|devuelt)/.test(t)) return "REFUNDED";
+    if(/^cancel/.test(t)) return "CANCELLED";
+    if(/^(contracargo|chargeback)/.test(t)) return "CHARGEBACK";
+    return s||"";
+  };
+  const norm=[];
+  let hdr=null, kind="";
+  for(const row of (sheetJ.values||[])){
+    if(!row||!row.length||row.every(c=>!String(c||"").trim())) continue;
+    const c0=String(row[0]||"").trim();
+    if(c0==="Nombre del Producto"||c0==="data.product.name"){
+      hdr=row.map(h=>String(h||"").trim()); kind=(c0==="Nombre del Producto")?"es":"wh"; continue;
+    }
+    if(!hdr) continue;
+    const o={};
+    hdr.forEach((k,i)=>{const v=String(row[i]==null?"":row[i]).trim(); if(!(k in o)||(!o[k]&&v)) o[k]=v;});
+    let w;
+    if(kind==="wh"){
+      w=W.map(k=>o[k]||"");
+    } else {
+      const ph=((o["Código de área"]||"")+(o["Teléfono"]||"")).replace(/\D/g,"");
+      w=[
+        o["Nombre del Producto"]||"",
+        o["Fecha de venta"]||"", o["Fecha de Confirmación"]||"",
+        stES(o["Estatus"]),
+        o["Código de la Oferta"]||"",
+        o["Precio del Producto"]||"", o["Moneda de compra"]||"MXN",
+        o["Origen de Checkout"]||"", o["Origen"]||"",
+        o["Nombre"]||"", "", "",
+        o["Email"]||"", ph,
+      ];
+    }
+    if(!/kit\s*orden/i.test(w[0])) continue;
+    // Preço → USD já aqui (MXN÷mxnRate, igual ao Kit Orden da Whop); parseHotmartRows recebe em USD
+    const d=tsToISO(w[1])||tsToISO(w[2])||"";
+    const price=parseFloat(String(w[5]).replace(",","."))||0;
+    const cur=(w[6]||"MXN").toUpperCase().trim();
+    const usd=cur==="USD"?price:(cur==="MXN"?price/mxnRate(d):toUSD(price,cur));
+    w[5]=usd.toFixed(2); w[6]="USD";
+    norm.push(w);
+  }
+  if(!norm.length) return [];
+  return parseHotmartRows({values:[W,...norm]})
+    .map(r=>({...r,"Nome do produto":"Kit Orden 365",_src:"hotmart-kit"}));
+}
+
 // Parseia "Kit Orden 365" da aba Whop Automatizado (mesma aba que parseWhopAutoRows)
 // Detecta os dois sub-formatos pela mesma lógica de isNewFmt
 function parseKitOrdenAutoRows(sheetJ){
@@ -18752,8 +18809,8 @@ async function loadData(force=false){
   // Tenta buscar do Google Sheets; cada aba falha de forma independente
   const _empty={values:[]};
   const _fetchSafe=(tab,col,ps)=>fetchSheetPaged(tab,col,ps).catch(e=>{console.warn(`[sheets] Aba "${tab}" indisponível:`,e.message);return _empty;});
-  let mj, retoJ, ceroJ, mapaJ, mapaAscJ, segJ, aquecSegJ, whopRetoJ, whopCeroJ, whopAutoJ;
-  [mj, retoJ, ceroJ, mapaJ, mapaAscJ, segJ, aquecSegJ, whopRetoJ, whopCeroJ, whopAutoJ] = await Promise.all([
+  let mj, retoJ, ceroJ, mapaJ, mapaAscJ, segJ, aquecSegJ, whopRetoJ, whopCeroJ, whopAutoJ, kitHotJ;
+  [mj, retoJ, ceroJ, mapaJ, mapaAscJ, segJ, aquecSegJ, whopRetoJ, whopCeroJ, whopAutoJ, kitHotJ] = await Promise.all([
     _fetchSafe(SHEET_META,"V",5000),
     _fetchSafe(SHEET_RETO,"Z",5000),
     _fetchSafe(SHEET_CERO,"Z",5000),
@@ -18764,6 +18821,7 @@ async function loadData(force=false){
     _fetchSafe(SHEET_WHOP_RETO,"BL",5000),
     _fetchSafe(SHEET_WHOP_CERO,"BL",5000),
     _fetchSafe(SHEET_WHOP_AUTO,"W",5000),
+    _fetchSafe(SHEET_KIT_HOTMART,"BG",5000),
   ]);
   console.log("[sheets] Meta:",mj.values.length-1,"linhas | Reto:",retoJ.values.length-1,"| Cero:",ceroJ.values.length-1,"| Mapa:",mapaJ.values.length-1,"| Whop Reto:",whopRetoJ.values.length-1,"| Whop Cero:",whopCeroJ.values.length-1,"| Whop Auto:",whopAutoJ.values.length-1);
   S.loading=false; S.error=null;
@@ -19015,7 +19073,24 @@ async function loadData(force=false){
 
     // ── Funil: Reto + Kit Orden 365 + Cero + Mapa Ascensión + Cero Downsell + Mapa + Webinário ──
     const retoFunil=retoRows.map(r=>({...r,"Nome do produto":"Finanzas - Reto 14 Dias"}));
-    const kitOrdenFunil=parseKitOrdenAutoRows(whopAutoJ).map(r=>({...r,"Nome do produto":"Kit Orden 365"}));
+    // Kit Orden 365: histórico via Whop + vendas novas via Hotmart (aba "Vendas hotmart - Kit 365").
+    // Hotmart tem prioridade; a mesma compra (mesmo e-mail/telefone no mesmo dia) não é contada duas vezes.
+    const kitOrdenFunil=(()=>{
+      const out=[], seenE=new Set(), seenP=new Set();
+      const add=r=>{
+        const d=r["Data da compra"]||"";
+        const em=(r["Email"]||"").toLowerCase().trim();
+        const ph=(r["Telefone"]||"").replace(/\D/g,"");
+        if(em&&seenE.has(em+"||"+d)) return;
+        if(ph&&seenP.has(ph+"||"+d)) return;
+        if(em) seenE.add(em+"||"+d);
+        if(ph) seenP.add(ph+"||"+d);
+        out.push({...r,"Nome do produto":"Kit Orden 365"});
+      };
+      parseKitOrdenHotmartRows(kitHotJ).forEach(add);
+      parseKitOrdenAutoRows(whopAutoJ).forEach(add);
+      return out;
+    })();
     const ceroFunil=ceroRows.filter(r=>r.offerCode!=="jh5dbgve").map(r=>({...r,"Nome do produto":"Cero"}));
     const mapaAscUpFunil=mapaAscUpRows.map(r=>({...r,"Nome do produto":"Mapa Ascension Up"}));
     const ceroDownFunil=ceroRows.filter(r=>r.offerCode==="jh5dbgve").map(r=>({...r,"Nome do produto":"Cero Downsell"}));
