@@ -10856,7 +10856,10 @@ function _vslAgg(){
   const out=Object.values(R).map(r=>{
     const info=vids[r.pid]||{};
     return {...r, nome:r.pid==="_sem"?"Sem código (vídeo não identificado)":(info.nome||("Vídeo "+r.pid.slice(-6))),
-      pasta:info.pasta||"", teste:info.teste||"", tipo:r.pid==="_sem"?"sem":(info.tipo||"desconhecido"),
+      // vídeo que aparece numa venda mas não está na aba de vídeos ainda entra
+      // na tabela (como "vsl", sem plays): venda nenhuma pode sumir do total.
+      // O filtro que protege o rateio do investimento é o das linhas de plays.
+      pasta:info.pasta||"", teste:info.teste||"", tipo:r.pid==="_sem"?"sem":(info.tipo||"vsl"),
       playRate:r.uv>0?r.up/r.uv*100:0, eng:r.up>0?r.engW/r.up:0,
       conv:r.up>0?r.vF/r.up*100:null, convVt:r.up>0?r.convV/r.up*100:null,
       tA1:r.vF>0?r.vA1/r.vF*100:null, tA2:r.vF>0?r.vA2/r.vF*100:null,
