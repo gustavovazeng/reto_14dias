@@ -300,6 +300,7 @@ input[type=date]::-webkit-calendar-picker-indicator{opacity:.4;cursor:pointer;fi
   <div id="page-funil"           class="page"></div>
   <div id="page-trafego"         class="page"></div>
   <div id="page-anuncios"        class="page"></div>
+  <div id="page-vsl"             class="page"></div>
   <div id="page-resumo"          class="page"></div>
 </div>
 
@@ -6911,6 +6912,7 @@ window.MDI = {
     <button class="htab" id="htab-trafego" onclick="CERO.navTo('trafego')"><span class="htab-icon">⟳</span>Métricas tráfego</button>
     <button class="htab" id="htab-funil" onclick="CERO.navTo('funil')"><span class="htab-icon">▽</span>Métricas do funil</button>
     <button class="htab" id="htab-anuncios" onclick="CERO.navTo('anuncios')"><span class="htab-icon">◈</span>Anúncios</button>
+    <button class="htab" id="htab-vsl" onclick="CERO.navTo('vsl')"><span class="htab-icon">▶</span>VSL</button>
   </nav>
 
   <!-- Right: period + refresh -->
@@ -6941,6 +6943,7 @@ window.MDI = {
   <div id="page-funil"           class="ceropage"></div>
   <div id="page-trafego"         class="ceropage"></div>
   <div id="page-anuncios"        class="ceropage"></div>
+  <div id="page-vsl"             class="ceropage"></div>
   <div id="page-resumo"          class="ceropage"></div>
 </div>
 </div>
@@ -6975,6 +6978,11 @@ const SHEET_META = "Base Meta - Cero";        // dados do gerenciador (Meta Ads)
 const SHEET_CERO     = "Vendas Hotmart - Cero";       // upsells + vendas históricas do Cero VSL
 const SHEET_CERO_VSL = "Vendas Hotmart - Cero VSL";  // nova aba dedicada ao Cero VSL (oferta 47eb3ha1)
 const SHEET_MAPA_ASC = "Vendas Hotmart - Mapa Ascensao";  // ascensão 1 (Mapa)
+// VTurb (aba VSL): preenchidas de 3 em 3 horas por tarefa agendada.
+// A planilha é compartilhada com os outros funis, por isso as abas têm
+// " - Cero" no nome, como a Base Meta e as abas de vendas.
+const SHEET_VTURB     = "Base VTurb - Cero";           // dia × vídeo: plays, plays únicos, cliques, conversões da VTurb
+const SHEET_VTURB_VID = "Base VTurb - vídeos - Cero";  // player_id → nome, pasta, teste A/B, tipo (vsl/upsell)
 
 // Nome do dashboard (usado nos títulos e nos resumos copiáveis)
 const FUNIL_NOME = "Finanzas - Cero";
@@ -7105,7 +7113,7 @@ function applyQuickCurrent(k){
   const t=todayISO();
   function _mesAnt(){const d=nowSP();const last=new Date(d.getFullYear(),d.getMonth(),0);const y=last.getFullYear();const m=String(last.getMonth()+1).padStart(2,"0");const ld=String(last.getDate()).padStart(2,"0");return{s:`${y}-${m}-01`,e:`${y}-${m}-${ld}`};}
   const map={hoje:()=>({s:t,e:t}),ontem:()=>{const y=yesterdayISO();return{s:y,e:y}},
-    "3d":()=>({s:nDaysAgoISO(2),e:t}),"7d":()=>({s:nDaysAgoISO(6),e:t}),
+    "3d":()=>({s:nDaysAgoISO(3),e:yesterdayISO()}),"7d":()=>({s:nDaysAgoISO(7),e:yesterdayISO()}),
     "mes-ant":_mesAnt,mes:()=>({s:firstOfMonthISO(),e:t})};
   const r=map[k]?.();if(!r)return;
   S.startDate=r.s;S.endDate=r.e;S.activeQuick=k;
@@ -7137,7 +7145,7 @@ function selectFunil(id){
 
 function renderHeader(){
   const p=S.currentPage;
-  const tabs=[{id:"principal",icon:"⊞",label:"Principal"},{id:"trafego",icon:"⟳",label:"Métricas tráfego"},{id:"funil",icon:"▽",label:"Métricas do funil"},{id:"anuncios",icon:"◈",label:"Anúncios"},{id:"resumo",icon:"📋",label:"Resumo diário"}];
+  const tabs=[{id:"principal",icon:"⊞",label:"Principal"},{id:"trafego",icon:"⟳",label:"Métricas tráfego"},{id:"funil",icon:"▽",label:"Métricas do funil"},{id:"anuncios",icon:"◈",label:"Anúncios"},{id:"vsl",icon:"▶",label:"VSL"},{id:"resumo",icon:"📋",label:"Resumo diário"}];
   const tabsEl=document.getElementById("hdr-tabs");
   if(tabsEl) tabsEl.innerHTML=tabs.map(t=>`<button class="htab${p===t.id?" htab-active":""}" onclick="CERO.navTo('${t.id}')"><span class="htab-icon">${t.icon}</span>${t.label}</button>`).join("");
   // Sync preset buttons active state
@@ -7161,7 +7169,7 @@ function applyFunilQuick(k){
   if(k==="all"){S.startDate="";S.endDate="";}
   else if(k==="hoje"){S.startDate=t;S.endDate=t;}
   else if(k==="ontem"){const y=yesterdayISO();S.startDate=y;S.endDate=y;}
-  else if(k==="7d"){S.startDate=nDaysAgoISO(6);S.endDate=t;}
+  else if(k==="7d"){S.startDate=nDaysAgoISO(7);S.endDate=yesterdayISO();}
   else if(k==="30d"){S.startDate=nDaysAgoISO(29);S.endDate=t;}
   else if(k==="mes"){S.startDate=firstOfMonthISO();S.endDate=t;}
   renderFunil();
@@ -7353,7 +7361,10 @@ function extractXcodMeta(xcod){
   if(!xcod||!xcod.startsWith("FB")) return {platform:"",placement:""};
   const parts=xcod.slice(2).split(SEP);
   if(parts.length<2) return {platform:"",placement:""};
-  const placement=parts[parts.length-1]||"";
+  // Esperado: ["", campanha, conjunto, anúncio, posicionamento]. Com menos de 5
+  // partes o xcod veio cortado e não há posicionamento — não usar a última
+  // parte, que aí é o anúncio, como se fosse posicionamento.
+  const placement=parts.length>=5?(parts[parts.length-1]||""):"";
   const p=placement.toLowerCase();
   let platform="";
   if(p.includes("instagram")) platform="instagram";
@@ -7372,8 +7383,12 @@ function extractAdIdFromXcod(xcod){
     const adPart=parts[3];
     const pipe=adPart.lastIndexOf("|");
     if(pipe>=0){
-      const candidate=adPart.slice(pipe+1).trim();
-      if(/^\d{15,20}$/.test(candidate)) return candidate;
+      // A Hotmart corta o xcod em 255 caracteres. Quando o corte cai logo depois
+      // do ID do anúncio, sobra um pedaço do separador grudado nele
+      // ("...|120252610345350564hQw"), e a venda ficava sem anúncio.
+      // Por isso lemos os dígitos do começo e ignoramos o resto.
+      const m=adPart.slice(pipe+1).trim().match(/^\d{15,20}/);
+      if(m) return m[0];
     }
   }
   return extractAdId(xcod);
@@ -7464,6 +7479,7 @@ function parseHotmartRows(sheetJ){
       placement:_plac,
       _orderDate:r["data.purchase.order_date"]||"",
       offerCode:(r["data.purchase.offer.code"]||"").trim(),
+      _vsl:_sckDaLinha(r),   // aba VSL: vídeo da VTurb que trouxe a venda
     };
   }).filter(r=>r["Data da compra"])
     // Dedup por COMPRA + COMPRADOR: a mesma compra pode gerar 2 webhooks (viram
@@ -7485,10 +7501,22 @@ function parseHotmartRows(sheetJ){
       if(i<0){ r._dedupKey=key; acc.push(r); }
       else{
         const existingEmail=acc[i]["Email"]&&acc[i]["Email"].includes("@");
-        if(!existingEmail&&em){ r._dedupKey=acc[i]._dedupKey; acc[i]=r; } // fica a linha com e-mail real
+        if(!existingEmail&&em){ r._vsl=r._vsl||acc[i]._vsl; r._dedupKey=acc[i]._dedupKey; acc[i]=r; } // fica a linha com e-mail real
+        else if(!acc[i]._vsl&&r._vsl) acc[i]._vsl=r._vsl;   // o vídeo pode vir na linha repetida
       }
       return acc;
     },[]);
+}
+
+// Código da VTurb (sck) em qualquer coluna da linha → vídeo, segundo do
+// clique, velocidade e headline. Procura em todas as colunas porque o sck
+// já apareceu em "data.purchase.origin.sck" e dentro de outras colunas.
+// Código que não começa com v3_ não é da VTurb (há sck de outros funis).
+const _SCK_RE=/v3_([0-9a-f-]{36})_([0-9a-f]{24})_(\d+)_t-(\d+)_h-(\d+)_s-(\d+)/i;
+function _sckDaLinha(r){
+  for(const k in r){ const v=String(r[k]||""); if(v.indexOf("v3_")<0) continue;
+    const m=v.match(_SCK_RE); if(m) return {pid:m[2].toLowerCase(),seg:+m[3],vel:(+m[4])/10,h:+m[5]}; }
+  return null;
 }
 
 // ── parseWhopRows: converte CSV do Whop para o mesmo formato do parseHotmartRows ─────────────────
@@ -7675,6 +7703,17 @@ async function loadData(force=false){
     ..._salesTabs.map(t=>_fetchSafe(t,"Z",5000)),
   ]);
   const salesByTab={}; _salesTabs.forEach((t,i)=>{ salesByTab[t]=_salesJ[i]; });
+  // VTurb (aba VSL) — números vêm com vírgula decimal (planilha em pt-BR)
+  try{
+    const [vtj,vvj]=await Promise.all([_fetchSafe(SHEET_VTURB,"M",5000),_fetchSafe(SHEET_VTURB_VID,"F",1000)]);
+    const _nv=v=>parseFloat(String(v||"").replace(/\./g,"").replace(",","."))||0;
+    S.vturbRows=parseSheet(vtj).filter(r=>/^\d{4}-\d\d-\d\d$/.test(r["dia"]||"")&&r["player_id"]).map(r=>({
+      dia:r["dia"], pid:r["player_id"].toLowerCase(), views:_nv(r["views"]), uv:_nv(r["unique_views"]),
+      plays:_nv(r["plays"]), up:_nv(r["unique_plays"]), eng:_nv(r["engagement"]), fin:_nv(r["finishes"]),
+      clicks:_nv(r["button_clicks"]), convV:_nv(r["conversions_vturb"]), revV:_nv(r["revenue_vturb_usd"]), at:r["atualizado_em"]||""}));
+    S.vturbVids={}; for(const r of parseSheet(vvj)) if(r["player_id"]) S.vturbVids[r["player_id"].toLowerCase()]={nome:r["nome"],pasta:r["pasta"],teste:r["teste_ab"],tipo:(r["tipo"]||"vsl").toLowerCase()};
+    console.log("[vturb]",S.vturbRows.length,"linhas dia×vídeo |",Object.keys(S.vturbVids).length,"vídeos");
+  }catch(ev){ console.warn("[vturb] falhou:",ev.message); S.vturbRows=[]; S.vturbVids={}; }
   console.log("[sheets] Meta:",mj.values.length-1,"linhas |",_salesTabs.map(t=>`${t}: ${salesByTab[t].values.length-1}`).join(" | "));
   S.loading=false; S.error=null;
 
@@ -7879,7 +7918,13 @@ async function loadData(force=false){
 
     // ── Funil: front-end + ascensões (cruzamento por comprador é feito
     // em buildFunilData, por e-mail / CPF / telefone) ──────────────────────
-    S.funilRows=FUNIL_ATIVO.flatMap(p=>(p.id===FRONT_ID?retoRows:rowsOf(p)).map(r=>({...r,"Nome do produto":p.label})));
+    S.funilRows=FUNIL_ATIVO.flatMap(p=>(p.id===FRONT_ID?retoRows:rowsOf(p)).map(r=>({...r,"Nome do produto":p.label,_prod:p.id})));
+    // Aba VSL: vendas pagas com o vídeo (sck) de cada uma
+    S.vslVendas=S.funilRows.filter(r=>r["Status da compra"]==="Paga").map(r=>({
+      d:r["Data da compra"]||"", prod:r._prod,
+      em:(r["Email"]||"").toLowerCase().trim(),
+      tel:String(r["Telefone"]||"").replace(/\D/g,"").slice(-10),
+      valor:parseFloat(r["Valor do produto"])||0, vsl:r._vsl||null, t:r._orderDate||""}));
     // Build funilRowsByTemp: link each buyer to temp via their front-end purchase adId→campName
     {
       const buyerTemp={};
@@ -8012,7 +8057,7 @@ function switchFunil(id){
   // If current page doesn't exist in new funil, go to principal
   const distPages=["principal","anuncios","resumo"];
   const aquecPages=["principal","anuncios","resumo"];
-  const retoPages=["principal","trafego","funil","anuncios","resumo"];
+  const retoPages=["principal","trafego","funil","anuncios","vsl","resumo"];
   const feoPages=["principal","trafego","funil","anuncios","resumo"];
   const valid=id==="dist"?distPages:id==="aquec"?aquecPages:id==="feo"?feoPages:retoPages;
   if(!valid.includes(S.currentPage)) S.currentPage="principal";
@@ -8033,7 +8078,7 @@ function applyQuick(k){
   const t=todayISO();
   function _mesAnt(){const d=nowSP();const last=new Date(d.getFullYear(),d.getMonth(),0);const y=last.getFullYear();const m=String(last.getMonth()+1).padStart(2,"0");const ld=String(last.getDate()).padStart(2,"0");return{s:`${y}-${m}-01`,e:`${y}-${m}-${ld}`};}
   const map={hoje:()=>({s:t,e:t}),ontem:()=>{const y=yesterdayISO();return{s:y,e:y}},
-    "3d":()=>({s:nDaysAgoISO(2),e:t}),"7d":()=>({s:nDaysAgoISO(6),e:t}),
+    "3d":()=>({s:nDaysAgoISO(3),e:yesterdayISO()}),"7d":()=>({s:nDaysAgoISO(7),e:yesterdayISO()}),
     "mes-ant":_mesAnt,mes:()=>({s:firstOfMonthISO(),e:t})};
   const r=map[k]?.();if(!r)return;
   S.startDate=r.s;S.endDate=r.e;S.activeQuick=k;
@@ -10753,6 +10798,211 @@ function copyResumo(){
   }).catch(()=>{ alert("Não foi possível copiar. Selecione o texto manualmente."); });
 }
 
+// ── Aba VSL: qual vídeo da VTurb converte mais ─────────────────────────────
+// Plays: abas "Base VTurb - Cero" (dia × vídeo, fuso Cidade do México = mesmo
+// dia da dash) e "Base VTurb - vídeos - Cero" (nome/pasta/tipo), atualizadas
+// de 3 em 3 horas por tarefa agendada (MCP VTurb → planilha).
+// Vendas: abas da Hotmart. O vídeo sai do código sck da venda
+// (v3_<visitante>_<ID do vídeo>_<segundo do clique>_t-<velocidade>_h-<headline>_s-…).
+// A ascensão não traz sck: herda o vídeo da 1ª compra do Cero da mesma pessoa
+// (e-mail, senão últimos 10 dígitos do telefone).
+// Venda sem código fica na linha "Sem código", nunca é rateada entre os vídeos.
+// A planilha é compartilhada com os outros funis: só entram os player_id que
+// estão na aba de vídeos do Cero — linha de vídeo de outro funil é ignorada.
+const VTURB_CIA = "0bba8a9a-ae5d-49b9-91f0-68499c342cb8";
+const VSL_MIN_PLAYS = 500;   // piso para disputar "maior conversão"
+
+function _vslAgg(){
+  const s=S.startDate||"0000-00-00", e=S.endDate||"9999-12-31";
+  const vids=S.vturbVids||{};
+  const V=S.vslVendas||[];
+  // vídeo de cada comprador = 1ª compra do Cero que tem código
+  const fronts=V.filter(v=>v.prod===FRONT_ID).sort((a,b)=>String(a.t||a.d).localeCompare(String(b.t||b.d)));
+  const byEm={}, byTel={};
+  for(const v of fronts){ if(!v.vsl) continue;
+    if(v.em&&!(v.em in byEm)) byEm[v.em]=v.vsl.pid;
+    if(v.tel&&!(v.tel in byTel)) byTel[v.tel]=v.vsl.pid; }
+  const R={};
+  const row=pid=>R[pid]||(R[pid]={pid,views:0,uv:0,plays:0,up:0,clicks:0,engW:0,convV:0,revV:0,fin:0,
+    vF:0,fatF:0,vA1:0,fatA1:0,vA2:0,fatA2:0,inv:0,upHoje:0});
+  for(const v of V){
+    if(v.d<s||v.d>e) continue;
+    let pid, tipo;
+    if(v.prod===FRONT_ID){ tipo="F"; pid=v.vsl?v.vsl.pid:"_sem"; }
+    else if(v.prod==="asc1"||v.prod==="asc2"){
+      tipo=v.prod==="asc1"?"A1":"A2";
+      pid=(v.em&&byEm[v.em])||(v.tel&&byTel[v.tel])||"_sem";
+    }
+    else continue;
+    const r=row(pid); r["v"+tipo]++; r["fat"+tipo]+=v.valor;
+  }
+  let ult="", ultAt="";
+  // Só vale como VSL o vídeo cadastrado na aba de vídeos do Cero com tipo vsl
+  const ehVSL=pid=>((vids[pid]||{}).tipo||"")==="vsl";
+  const linhas=(S.vturbRows||[]).filter(x=>vids[x.pid]);
+  const upDia={};   // plays únicos de VSL por dia (base do rateio do investimento)
+  for(const x of linhas) if(ehVSL(x.pid)) upDia[x.dia]=(upDia[x.dia]||0)+x.up;
+  for(const x of linhas) if(x.dia>ult) ult=x.dia;
+  for(const x of linhas){
+    if(x.at>ultAt) ultAt=x.at;
+    const r0=row(x.pid);
+    if(x.dia===ult) r0.upHoje=(r0.upHoje||0)+x.up;
+    if(x.dia<s||x.dia>e) continue;
+    const r=r0;
+    if(ehVSL(x.pid)&&upDia[x.dia]>0) r.inv+=((S.meta&&S.meta[x.dia]&&S.meta[x.dia].spend)||0)*x.up/upDia[x.dia];
+    r.views+=x.views; r.uv+=x.uv; r.plays+=x.plays; r.up+=x.up; r.clicks+=x.clicks;
+    r.engW+=x.eng*x.up; r.convV+=x.convV; r.revV+=x.revV; r.fin+=x.fin;
+  }
+  const out=Object.values(R).map(r=>{
+    const info=vids[r.pid]||{};
+    return {...r, nome:r.pid==="_sem"?"Sem código (vídeo não identificado)":(info.nome||("Vídeo "+r.pid.slice(-6))),
+      pasta:info.pasta||"", teste:info.teste||"", tipo:r.pid==="_sem"?"sem":(info.tipo||"desconhecido"),
+      playRate:r.uv>0?r.up/r.uv*100:0, eng:r.up>0?r.engW/r.up:0,
+      conv:r.up>0?r.vF/r.up*100:null, convVt:r.up>0?r.convV/r.up*100:null,
+      tA1:r.vF>0?r.vA1/r.vF*100:null, tA2:r.vF>0?r.vA2/r.vF*100:null,
+      fat:r.fatF+r.fatA1+r.fatA2};
+  });
+  const vs=out.filter(r=>r.tipo==="vsl");
+  const totUp=vs.reduce((t,r)=>t+r.up,0), totHoje=vs.reduce((t,r)=>t+r.upHoje,0);
+  for(const r of out){
+    r.shHoje=r.tipo==="vsl"&&totHoje>0?r.upHoje/totHoje*100:null;
+    r.shPer=r.tipo==="vsl"&&totUp>0?r.up/totUp*100:null;
+    r.roasF=r.inv>0?r.fatF/r.inv:null; r.roasT=r.inv>0?r.fat/r.inv:null;
+  }
+  return {rows:out, ult, ultAt};
+}
+function vslSort(k){
+  const cur=S.vslSort||{k:"vF",dir:"desc"};
+  S.vslSort=cur.k===k?{k,dir:cur.dir==="desc"?"asc":"desc"}:{k,dir:"desc"};
+  renderVSL();
+}
+function _vslThumb(pid,w=84){
+  if(!pid||pid==="_sem") return `<div style="width:${w}px;height:${Math.round(w*9/16)}px;border-radius:6px;background:var(--surf);border:1px dashed var(--border-h);flex-shrink:0"></div>`;
+  return `<img src="https://cdn.converteai.net/${VTURB_CIA}/players/${pid}/thumbnail.jpg" loading="lazy" onerror="this.style.visibility='hidden'"
+    style="width:${w}px;height:${Math.round(w*9/16)}px;object-fit:cover;border-radius:6px;background:var(--surf);border:1px solid var(--border);flex-shrink:0"/>`;
+}
+function renderVSL(){
+  const el=document.getElementById("page-vsl"); if(!el) return;
+  const {rows,ult,ultAt}=_vslAgg();
+  const n=x=>(x||0).toLocaleString("pt-BR");
+  const pc=(x,d=1)=>x===null||x===undefined?"—":x.toFixed(d)+"%";
+  const esc=t=>String(t).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/"/g,"&quot;");
+  const sc=(v,meta,hi)=>statusColor(v,meta,hi);
+  const vsl=rows.filter(r=>r.tipo==="vsl"&&(r.up>0||r.vF>0||r.vA1>0||r.vA2>0||r.upHoje>0));
+  const sem=rows.find(r=>r.pid==="_sem");
+  const ups=rows.filter(r=>r.tipo==="upsell"&&r.up>0);
+  const st=S.vslSort||{k:"vF",dir:"desc"};
+  vsl.sort((a,b)=>{const va=a[st.k]??-1, vb=b[st.k]??-1; return st.dir==="asc"?va-vb:vb-va;});
+  const cand=vsl.filter(r=>r.up>=VSL_MIN_PLAYS&&r.conv!==null);
+  const best=cand.length?cand.reduce((a,b)=>b.conv>a.conv?b:a):null;
+  const T={up:0,uv:0,vF:0,vA1:0,vA2:0,fat:0,fatF:0,convV:0,inv:0};
+  for(const r of [...vsl,...(sem?[sem]:[])]) for(const k in T) T[k]+=r[k]||0;
+  const semF=sem?sem.vF:0;
+  const TEM_A1=!!ASC1, TEM_A2=!!ASC2;
+  const ASC1L=shortLbl(ASC1)||"Upsell 1";
+  const ASC2L=shortLbl(ASC2)||"Upsell 2";
+  const NCOLS=14+(TEM_A1?1:0)+(TEM_A2?1:0);
+  const th=(k,lbl,al="right")=>{
+    const act=st.k===k, arrow=act?(st.dir==="asc"?" ↑":" ↓"):" ↕";
+    // o espaço antes de onclick é necessário: o _embed_no_raiz.py só reconhece
+    // (e prefixa com CERO.) handlers precedidos de espaço em branco
+    return `<th${k?` onclick="CERO.vslSort('${k}')"`:""} style="padding:10px 14px;text-align:${al};font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:${act?"var(--text)":"var(--hint)"};cursor:${k?"pointer":"default"};user-select:none;border-bottom:1px solid var(--border);white-space:nowrap">${lbl}${k?`<span style="color:${act?"#60a5fa":"var(--hint)"};font-size:9px;margin-left:3px">${arrow}</span>`:""}</th>`;
+  };
+  const td=(v,cor="var(--text)",w=400)=>`<td style="padding:10px 14px;text-align:right;font-family:'JetBrains Mono',monospace;color:${cor};font-weight:${w};white-space:nowrap">${v}</td>`;
+  const roasCell=v=>td(v>0?v.toFixed(2)+"x":"—",v>0?sc(v,META_ROAS,true):"var(--hint)",600);
+  const linha=r=>{
+    const ativo=r.upHoje>0;
+    return `<tr style="border-bottom:1px solid var(--border);transition:background .1s" onmouseover="this.style.background='rgba(255,255,255,.025)'" onmouseout="this.style.background='transparent'">
+    <td style="padding:8px 14px;text-align:left">
+      <div style="display:flex;align-items:center;gap:12px;min-width:260px">
+        ${_vslThumb(r.pid)}
+        <div>
+          <div style="display:flex;align-items:center;gap:6px">
+            <span style="background:var(--surf);border:1px solid var(--border-h);border-radius:6px;padding:2px 9px;font-size:10px;font-weight:600;color:var(--text);font-family:'JetBrains Mono',monospace;white-space:nowrap">${esc(r.nome)}</span>
+            ${best&&best.pid===r.pid?`<span style="padding:2px 7px;border-radius:10px;background:rgba(52,211,153,.15);color:#34d399;font-size:9px;font-weight:700;white-space:nowrap">maior conversão</span>`:""}
+          </div>
+          <div style="color:var(--hint);font-size:10px;margin-top:4px;white-space:nowrap">${esc(r.pasta)}${r.teste?" · teste A/B: "+esc(r.teste):""}</div>
+        </div>
+      </div></td>
+    <td style="padding:10px 12px;text-align:center"><div style="width:9px;height:9px;border-radius:50%;background:${ativo?"#22c55e":"#ef4444"};margin:0 auto" title="${ativo?"Com plays hoje":"Sem plays hoje"}"></div></td>
+    ${td(r.shHoje>0?pc(r.shHoje):"—",r.shHoje>0?"var(--text-strong)":"var(--hint)",600)}
+    ${td(pc(r.shPer),"var(--text)")}
+    ${td(r.inv>0?fBRL(r.inv):"—")}
+    ${td(n(r.up))}
+    ${td(pc(r.playRate))}
+    ${td(pc(r.eng))}
+    ${td(n(r.vF),"var(--text-strong)",700)}
+    ${td(r.conv===null?"—":r.conv.toFixed(2)+"%",best&&best.pid===r.pid?"#34d399":"var(--text-strong)",700)}
+    ${td(r.convVt===null?"—":r.convVt.toFixed(2)+"%","var(--hint)")}
+    ${TEM_A1?td(r.tA1>0?r.tA1.toFixed(1)+"%":"—",r.tA1>0?sc(r.tA1,META_TAKE_RATE_ASC1,true):"var(--hint)"):""}
+    ${TEM_A2?td(r.tA2>0?r.tA2.toFixed(1)+"%":"—",r.tA2>0?"#34d399":"var(--hint)"):""}
+    ${td(fBRL(r.fat))}
+    ${roasCell(r.roasF)}
+    ${roasCell(r.roasT)}
+  </tr>`;};
+  const semRow=sem&&(sem.vF||sem.vA1||sem.vA2)?`<tr style="border-bottom:1px solid var(--border)">
+    <td style="padding:8px 14px"><div style="display:flex;align-items:center;gap:12px">${_vslThumb("_sem")}<span style="color:var(--hint);font-style:italic;font-size:11px">Sem código (vídeo não identificado)</span></div></td>
+    <td></td>${td("—","var(--hint)")}${td("—","var(--hint)")}${td("—","var(--hint)")}${td("—","var(--hint)")}${td("—","var(--hint)")}${td("—","var(--hint)")}
+    ${td(n(sem.vF))}${td("—","var(--hint)")}${td("—","var(--hint)")}
+    ${TEM_A1?td(sem.vF>0&&sem.vA1?(sem.vA1/sem.vF*100).toFixed(1)+"%":(sem.vA1?n(sem.vA1)+" vnd":"—"),"var(--hint)"):""}
+    ${TEM_A2?td(sem.vF>0&&sem.vA2?(sem.vA2/sem.vF*100).toFixed(1)+"%":(sem.vA2?n(sem.vA2)+" vnd":"—"),"var(--hint)"):""}
+    ${td(fBRL(sem.fat))}<td></td><td></td></tr>`:"";
+  const rF=T.inv>0?T.fatF/T.inv:0, rT=T.inv>0?T.fat/T.inv:0;
+  const totRow=`<tr style="background:var(--surf)">
+    <td style="padding:10px 14px;color:var(--text-strong);font-weight:700;font-size:11px">Total</td><td></td>
+    ${td("100%","var(--text-strong)",700)}${td("100%","var(--text-strong)",700)}
+    ${td(fBRL(T.inv),"var(--text-strong)",700)}${td(n(T.up),"var(--text-strong)",700)}
+    ${td(pc(T.uv?T.up/T.uv*100:null))}${td("—","var(--hint)")}
+    ${td(n(T.vF),"var(--text-strong)",700)}${td(T.up?(T.vF/T.up*100).toFixed(2)+"%":"—","var(--text-strong)",700)}
+    ${td(T.up?(T.convV/T.up*100).toFixed(2)+"%":"—","var(--hint)")}
+    ${TEM_A1?td(T.vF?(T.vA1/T.vF*100).toFixed(1)+"%":"—","#f59e0b"):""}
+    ${TEM_A2?td(T.vF?(T.vA2/T.vF*100).toFixed(1)+"%":"—","#34d399"):""}
+    ${td(fBRL(T.fat),"var(--text-strong)",700)}${roasCell(rF)}${roasCell(rT)}</tr>`;
+  const UT=ups.reduce((t,r)=>{t.up+=r.up;return t;},{up:0});
+  const vA1all=rows.reduce((s2,r)=>s2+r.vA1,0);
+  const upsTbl=ups.length?`
+    <div style="display:flex;align-items:center;gap:10px;margin:22px 0 8px"><span class="section-lbl" style="margin:0">Vídeo da ascensão (${esc(ASC1L)})</span></div>
+    <div style="background:var(--card);border:1px solid var(--border);border-radius:14px;overflow:hidden;margin-bottom:20px"><div style="overflow-x:auto">
+    <table style="width:100%;border-collapse:collapse;font-size:11px">
+      <thead><tr>${th("","Vídeo","left")}${th("","Plays únicos")}${th("","Engaj.")}${th("","Vendas "+esc(ASC1L))}${th("","Conversão")}</tr></thead>
+      <tbody>${ups.map(r=>`<tr style="border-bottom:1px solid var(--border)"><td style="padding:8px 14px"><div style="display:flex;align-items:center;gap:12px">${_vslThumb(r.pid,64)}<span style="background:var(--surf);border:1px solid var(--border-h);border-radius:6px;padding:2px 9px;font-size:10px;font-weight:600;color:var(--text);font-family:'JetBrains Mono',monospace">${esc(r.nome)}</span></div></td>${td(n(r.up))}${td(pc(r.eng))}${td("","var(--hint)")}${td("","var(--hint)")}</tr>`).join("")}
+      <tr style="background:var(--surf)"><td style="padding:10px 14px;color:var(--text-strong);font-weight:700;font-size:11px">Total</td>${td(n(UT.up),"var(--text-strong)",700)}${td("—","var(--hint)")}${td(n(vA1all),"var(--text-strong)",700)}${td(UT.up?(vA1all/UT.up*100).toFixed(2)+"%":"—","var(--text-strong)",700)}</tr>
+      </tbody></table></div></div>`:"";
+  const semVT=!(S.vturbRows||[]).length;
+  el.innerHTML=`
+    ${semVT?`<div style="margin:14px 0;padding:12px 16px;border:1px solid #f59e0b;border-radius:10px;color:#fbbf24;font-size:12.5px">Não achei dados na aba "${SHEET_VTURB}" da planilha. Os plays aparecem assim que a atualização rodar.</div>`:""}
+    <div class="g4" style="margin:14px 0 18px">
+      ${kpiCard("Investimento",fBRL(T.inv),`ROAS total ${rT>0?rT.toFixed(2)+"x":"—"}`)}
+      ${kpiCard("Plays únicos (VSLs)",n(T.up),`${vsl.filter(r=>r.up>0).length} vídeos com plays no período`)}
+      ${kpiCard("Vendas "+FUNIL_PRODUTOS[0].label,n(T.vF),`conversão ${T.up?(T.vF/T.up*100).toFixed(2)+"%":"—"} · ${n(semF)} sem código`)}
+      ${kpiCard("Maior conversão",best?esc(best.nome):"—",best?`${best.conv.toFixed(2)}% · ${n(best.vF)} vendas em ${n(best.up)} plays`:`nenhum vídeo com ${VSL_MIN_PLAYS}+ plays`,best?"#34d399":null,true)}
+    </div>
+    <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
+      <span class="section-lbl" style="margin:0">Vídeos de vendas (VSL)</span>
+      <span style="font-size:10px;color:var(--hint)">% do tráfego = parte dos plays únicos de cada vídeo · hoje = ${ult?fDateBR(ult):"—"} · investimento rateado pelo % do tráfego de cada dia</span>
+    </div>
+    <div style="background:var(--card);border:1px solid var(--border);border-radius:14px;overflow:hidden;margin-bottom:12px">
+      <div style="overflow-x:auto">
+      <table style="width:100%;border-collapse:collapse;font-size:11px">
+        <thead><tr>
+          ${th("","Vídeo","left")}${th("","Status","center")}${th("shHoje","% Tráfego hoje")}${th("shPer","% Tráfego período")}
+          ${th("inv","Investimento")}${th("up","Plays únicos")}${th("playRate","Play rate")}${th("eng","Engaj.")}
+          ${th("vF","Vendas")}${th("conv","Conversão")}${th("convVt","Conv. VTurb")}
+          ${TEM_A1?th("tA1","TR "+esc(ASC1L)):""}${TEM_A2?th("tA2","TR "+esc(ASC2L)):""}
+          ${th("fat","Faturamento")}${th("roasF","ROAS do front")}${th("roasT","ROAS total")}
+        </tr></thead>
+        <tbody>${vsl.map(linha).join("")||`<tr><td colspan="${NCOLS}" style="padding:24px;text-align:center;color:var(--hint);font-size:12px">Sem dados no período</td></tr>`}${semRow}${totRow}</tbody>
+      </table>
+      </div>
+    </div>
+    <div style="color:var(--hint);font-size:10.5px;line-height:1.6;margin-bottom:8px">
+      Conversão = vendas do ${esc(FUNIL_PRODUTOS[0].label)} (planilha) ÷ plays únicos (VTurb); "Conv. VTurb" é a conta da própria VTurb.${TEM_A1?" As vendas do "+esc(ASC1L)+" entram no vídeo da 1ª compra do front daquela pessoa.":""}
+      Investimento por vídeo = gasto do dia no Meta × % dos plays únicos daquele vídeo no dia. "Maior conversão" só entre vídeos com ${VSL_MIN_PLAYS}+ plays únicos.
+    </div>
+    ${upsTbl}
+    <p class="foot">Plays: VTurb (fuso Cidade do México) até ${ult?fDateBR(ult):"—"}${ultAt?" · atualizado em "+fDateBR(ultAt):""} · Vendas: Hotmart · Investimento: Meta</p>`;
+}
+
 // ── Render ─────────────────────────────────────────────────────────────────
 
 function render(){
@@ -10778,6 +11028,7 @@ function render(){
     if(S.currentPage==="principal") renderPrincipal();
     else if(S.currentPage==="trafego") renderTrafego();
     else if(S.currentPage==="anuncios") renderAnuncios();
+    else if(S.currentPage==="vsl") renderVSL();
     else if(S.currentPage==="funil") renderFunil();
     else if(S.currentPage==="resumo") renderResumo();
   }
@@ -10793,6 +11044,9 @@ window.CERO = {
   boot:function(){ if(__carregou){ render(); return; } __carregou=true; render(); loadData(); },
   S:S,
   D,
+  _sckDaLinha,
+  _vslAgg,
+  _vslThumb,
   addDays,
   applyFunilQuick,
   applyQuick,
@@ -10885,6 +11139,7 @@ window.CERO = {
   renderPrincipal,
   renderResumo,
   renderTrafego,
+  renderVSL,
   retoTempFilterBar,
   selectCountry,
   selectFunil,
@@ -10910,6 +11165,7 @@ window.CERO = {
   toggleFunilMenu,
   toggleOverlay,
   tsToISO,
+  vslSort,
   yesterdayISO
 };
 })();
@@ -17747,6 +18003,24 @@ const SHEET_WHOP_RETO     = "Vendas Whop - Reto";
 const SHEET_WHOP_CERO     = "Vendas Whop - Cero";   // upsell Cero via Whop
 const SHEET_WHOP_AUTO     = "Vendas Whop - Automatizado"; // webhook checkoutbuilder (múlt. produtos)             // nova plataforma (USD, sem OB)
 const SHEET_KIT_HOTMART   = "Vendas hotmart - Kit 365";   // Kit Orden 365 (upsell 1) agora vendido via Hotmart
+const SHEET_VTURB         = "Base VTurb - Reto";                // aba VSL: números da VTurb por dia × vídeo
+const SHEET_VTURB_VID     = "Base VTurb - vídeos - Reto";       // aba VSL: lista de vídeos (nome, pasta, teste A/B, tipo)
+const SHEET_ID_BR         = "18ELlonLKzH7hxov92k5YggvKMT-Z5V9nMTC9atdnHis"; // outra planilha (webhook Whop da B Ready) que também recebe vendas do Reto
+const SHEET_WHOP_BR       = "Base vendas - Whop - automatizado";
+const VTURB_COMPANY_ID    ="0bba8a9a-ae5d-49b9-91f0-68499c342cb8"; // miniaturas: cdn.converteai.net/<company>/players/<player>/thumbnail.jpg
+
+// ── Aba VSL: lê o código sck da VTurb em qualquer coluna da linha de venda ──
+// Formato: v3_<visitante>_<player_id 24 hex>_<segundo>_t-<vel>_h-<headline>_s-<autoplay>
+// Códigos que não começam com v3_ (quiz, auto, etc.) não são da VTurb e são ignorados.
+const _SCK_RE=/v3_([0-9a-f-]{36})_([0-9a-f]{24})_(\d+)_t-(\d+)_h-(\d+)_s-(\d+)/i;
+window._sckDaLinha=function(r){
+  for(const k in r){
+    const v=String(r[k]||""); if(v.indexOf("v3_")<0) continue;
+    const m=v.match(_SCK_RE);
+    if(m) return {pid:m[2].toLowerCase(), seg:+m[3], vel:(+m[4])/10, h:+m[5]};
+  }
+  return null;
+};
 
 // Mapeamento do funil — ordem importa
 // Funil: Finanzas - Reto 14 Dias (front-end) → Cero (upsell 1) → Mapa del Inversor (upsell 2)
@@ -17880,7 +18154,7 @@ function applyQuickCurrent(k){
   const t=todayISO();
   function _mesAnt(){const d=nowSP();const last=new Date(d.getFullYear(),d.getMonth(),0);const y=last.getFullYear();const m=String(last.getMonth()+1).padStart(2,"0");const ld=String(last.getDate()).padStart(2,"0");return{s:`${y}-${m}-01`,e:`${y}-${m}-${ld}`};}
   const map={hoje:()=>({s:t,e:t}),ontem:()=>{const y=yesterdayISO();return{s:y,e:y}},
-    "3d":()=>({s:nDaysAgoISO(2),e:t}),"7d":()=>({s:nDaysAgoISO(6),e:t}),
+    "3d":()=>({s:nDaysAgoISO(3),e:yesterdayISO()}),"7d":()=>({s:nDaysAgoISO(7),e:yesterdayISO()}),
     "mes-ant":_mesAnt,mes:()=>({s:firstOfMonthISO(),e:t})};
   const r=map[k]?.();if(!r)return;
   S.startDate=r.s;S.endDate=r.e;S.activeQuick=k;
@@ -17955,7 +18229,7 @@ function renderHeader(){
     ? [{id:"principal",icon:"⊞",label:"Principal"},{id:"anuncios",icon:"◈",label:"Campanhas / Anúncios"},{id:"resumo",icon:"📋",label:"Resumo diário"}]
     : isDist
     ? [{id:"principal",icon:"⊞",label:"Principal"},{id:"trafego",icon:"⟳",label:"Métricas tráfego"},{id:"anuncios",icon:"◈",label:"Campanhas / Anúncios"},{id:"resumo",icon:"📋",label:"Resumo"}]
-    : [{id:"principal",icon:"⊞",label:"Principal"},{id:"trafego",icon:"⟳",label:"Métricas tráfego"},{id:"funil",icon:"▽",label:"Métricas do funil"},{id:"anuncios",icon:"◈",label:"Anúncios"},{id:"resumo",icon:"📋",label:"Resumo diário"}];
+    : [{id:"principal",icon:"⊞",label:"Principal"},{id:"trafego",icon:"⟳",label:"Métricas tráfego"},{id:"funil",icon:"▽",label:"Métricas do funil"},{id:"anuncios",icon:"◈",label:"Anúncios"},...(isFeo?[]:[{id:"vsl",icon:"▶",label:"VSL"}]),{id:"resumo",icon:"📋",label:"Resumo diário"}];
   const tabsEl=document.getElementById("hdr-tabs");
   if(tabsEl) tabsEl.innerHTML=tabs.map(t=>`<button class="htab${p===t.id?" htab-active":""}" onclick="navTo('${t.id}')"><span class="htab-icon">${t.icon}</span>${t.label}</button>`).join("");
   // Sync preset buttons active state
@@ -18047,7 +18321,7 @@ function applyFunilQuick(k){
   if(k==="all"){S.startDate="";S.endDate="";}
   else if(k==="hoje"){S.startDate=t;S.endDate=t;}
   else if(k==="ontem"){const y=yesterdayISO();S.startDate=y;S.endDate=y;}
-  else if(k==="7d"){S.startDate=nDaysAgoISO(6);S.endDate=t;}
+  else if(k==="7d"){S.startDate=nDaysAgoISO(7);S.endDate=yesterdayISO();}
   else if(k==="30d"){S.startDate=nDaysAgoISO(29);S.endDate=t;}
   else if(k==="mes"){S.startDate=firstOfMonthISO();S.endDate=t;}
   renderFunil();
@@ -18342,6 +18616,7 @@ function parseHotmartRows(sheetJ){
       placement:_plac,
       _orderDate:r["data.purchase.order_date"]||"",
       offerCode:(r["data.purchase.offer.code"]||"").trim(),
+      _vsl:(window._sckDaLinha?window._sckDaLinha(r):null),
     };
   }).filter(r=>r["Data da compra"])
     // Dedup por COMPRA + COMPRADOR: a mesma compra pode gerar 2 webhooks (viram
@@ -18634,6 +18909,7 @@ function parseWhopAutoRows(sheetJ){
       "Taxa da plataforma":"0","Ad Id":adId,
       _src:"whop-auto",platform:_plat,placement:_plac,
       _orderDate:orderId,offerCode:"",
+      _vsl:(window._sckDaLinha?window._sckDaLinha(r):null),
     });
   }
   // Dedup final por email+data (igual ao reduce do Hotmart) — garante que duplicatas
@@ -18646,6 +18922,49 @@ function parseWhopAutoRows(sheetJ){
     return acc;
   },[]);
   return deduped;
+}
+
+// Vendas do Reto 14 Días na OUTRA planilha (webhook Whop da B Ready: "Base vendas - Whop - automatizado").
+// Lá as vendas de 22/12 em diante (checkout novo, US$ 37) chegam e não aparecem na planilha do Reto.
+// Usa o cabeçalho que vem logo acima de cada bloco; ad no formato "nome|adId"; sck no mesmo formato da VTurb.
+function parseWhopRetoBReadyRows(sheetJ){
+  const rows=[], seen=new Set(); let hdr=null;
+  for(const row of (sheetJ.values||[])){
+    if(!row||!row.length) continue;
+    if(row[0]==="type"){ hdr=row.map(h=>String(h||"").trim()); continue; }
+    if(!hdr||row[0]!=="payment.succeeded") continue;
+    const o={}; hdr.forEach((k,i)=>{ if(k&&!(k in o)) o[k]=String(row[i]==null?"":row[i]).trim(); });
+    const title=o["data.product.title"]||"", pidp=o["data.product.id"]||"";
+    const prod=(title&&!/^prod_/.test(title))?title:pidp;
+    if(!/reto/i.test(prod)) continue;
+    const id=o["data.id"]||""; if(id){ if(seen.has(id)) continue; seen.add(id); }
+    const paidAt=o["data.paid_at"]||""; const ms=new Date(paidAt).getTime(); if(!ms||isNaN(ms)) continue;
+    const d=new Date(ms-6*60*60*1000).toISOString().split("T")[0];
+    if(!d||d<"2020-01-01") continue;
+    const email=(o["data.user.email"]||"").toLowerCase().trim();
+    const phone=(o["data.metadata.phone"]||"").replace(/\D/g,"");
+    let tot=parseFloat((o["data.total"]||"").replace(",",".")), cur=(o["data.currency"]||"").toLowerCase();
+    if(isNaN(tot)){ tot=parseFloat((o["data.currency"]||"").replace(",",".")); cur=(o["data.total"]||"").toLowerCase(); }
+    if(isNaN(tot)) tot=0;
+    const usd=cur==="mxn"?tot/mxnRate(d):tot;
+    const ad=o["data.metadata.utm_content"]||"";
+    const mAd=ad.match(/\|(\d{15,20})\s*$/)||ad.match(/_id_(\d{15,20})/);
+    const adId=mAd?mAd[1]:"";
+    const pl=(o["data.metadata.utm_term"]||"").trim();
+    let plat="",plac="";
+    if(pl&&!pl.includes("{{")){ plac=pl; const p=pl.toLowerCase(); plat=p.includes("instagram")?"instagram":p.includes("facebook")?"facebook":p.includes("messenger")?"messenger":p.includes("audience")?"audience_network":p.includes("thread")?"threads":pl; }
+    rows.push({
+      "Email":email,"CPF Comprador":"","Telefone":phone,"Nome":"",
+      "Status da compra":"Paga","Data da compra":d,
+      "Nome do produto":"Finanzas - Reto 14 Dias",
+      "Valor do produto":usd.toFixed(2),
+      "Taxa da plataforma":"0","Ad Id":adId,
+      _src:"whop-br",platform:plat,placement:plac,
+      _orderDate:id,offerCode:"",
+      _vsl:(window._sckDaLinha?window._sckDaLinha({...o,body:row.join("|")}):null),
+    });
+  }
+  return rows;
 }
 
 // Parseia a aba "Vendas hotmart - Kit 365". A aba mistura DOIS formatos, cada um com seu próprio
@@ -18808,9 +19127,9 @@ async function loadData(force=false){
 
   // Tenta buscar do Google Sheets; cada aba falha de forma independente
   const _empty={values:[]};
-  const _fetchSafe=(tab,col,ps)=>fetchSheetPaged(tab,col,ps).catch(e=>{console.warn(`[sheets] Aba "${tab}" indisponível:`,e.message);return _empty;});
-  let mj, retoJ, ceroJ, mapaJ, mapaAscJ, segJ, aquecSegJ, whopRetoJ, whopCeroJ, whopAutoJ, kitHotJ;
-  [mj, retoJ, ceroJ, mapaJ, mapaAscJ, segJ, aquecSegJ, whopRetoJ, whopCeroJ, whopAutoJ, kitHotJ] = await Promise.all([
+  const _fetchSafe=(tab,col,ps,sid)=>fetchSheetPaged(tab,col,ps,sid||SHEET_ID).catch(e=>{console.warn(`[sheets] Aba "${tab}" indisponível:`,e.message);return _empty;});
+  let mj, retoJ, ceroJ, mapaJ, mapaAscJ, segJ, aquecSegJ, whopRetoJ, whopCeroJ, whopAutoJ, kitHotJ, vturbJ, vturbVidJ, whopBrJ;
+  [mj, retoJ, ceroJ, mapaJ, mapaAscJ, segJ, aquecSegJ, whopRetoJ, whopCeroJ, whopAutoJ, kitHotJ, vturbJ, vturbVidJ, whopBrJ] = await Promise.all([
     _fetchSafe(SHEET_META,"V",5000),
     _fetchSafe(SHEET_RETO,"Z",5000),
     _fetchSafe(SHEET_CERO,"Z",5000),
@@ -18822,6 +19141,9 @@ async function loadData(force=false){
     _fetchSafe(SHEET_WHOP_CERO,"BL",5000),
     _fetchSafe(SHEET_WHOP_AUTO,"W",5000),
     _fetchSafe(SHEET_KIT_HOTMART,"BG",5000),
+    _fetchSafe(SHEET_VTURB,"M",5000),
+    _fetchSafe(SHEET_VTURB_VID,"F",1000),
+    _fetchSafe(SHEET_WHOP_BR,"V",5000,SHEET_ID_BR),
   ]);
   console.log("[sheets] Meta:",mj.values.length-1,"linhas | Reto:",retoJ.values.length-1,"| Cero:",ceroJ.values.length-1,"| Mapa:",mapaJ.values.length-1,"| Whop Reto:",whopRetoJ.values.length-1,"| Whop Cero:",whopCeroJ.values.length-1,"| Whop Auto:",whopAutoJ.values.length-1);
   S.loading=false; S.error=null;
@@ -18965,6 +19287,7 @@ async function loadData(force=false){
       ...parseHotmartRows(retoJ).filter(r=>!r.offerCode||RETO_OFFERS.has(r.offerCode)),
       ...parseWhopRetoRows(whopRetoJ),
       ...parseWhopAutoRows(whopAutoJ),
+      ...parseWhopRetoBReadyRows(whopBrJ),   // vendas do Reto que só caem na outra planilha (22/12 em diante)
     ];
     // Dedup cross-source: mesma venda pode aparecer em múltiplas abas
     // Chave: (email||telefone)+data — deduplicar por email OU telefone+data
@@ -19104,6 +19427,65 @@ async function loadData(force=false){
       "Ad Id":"", offerCode:"", _src:"whop-cero",
     }));
     S.funilRows=[...retoFunil,...kitOrdenFunil,...ceroFunil,...whopCeroFunil,...mapaAscUpFunil,...ceroDownFunil,...mapaFunil,...webinarioFunil];
+    // ── Aba VSL: dados da VTurb + vídeo de cada venda ─────────────────────────
+    try{
+      const _num=v=>{const s=String(v==null?"":v).trim(); if(!s) return 0; const n=s.includes(",")?parseFloat(s.replace(/\./g,"").replace(",",".")):parseFloat(s); return isNaN(n)?0:n;};
+      const _vt=[]; let _vtUpd="";
+      for(const row of (vturbJ.values||[]).slice(1)){
+        const dia=String(row[0]||"").trim(), pid=String(row[1]||"").trim().toLowerCase();
+        if(!/^\d{4}-\d{2}-\d{2}$/.test(dia)||!pid) continue;
+        _vt.push({dia,pid,views:_num(row[2]),uv:_num(row[3]),plays:_num(row[4]),up:_num(row[5]),eng:_num(row[7]),fin:_num(row[8]),clicks:_num(row[9]),convV:_num(row[10]),revV:_num(row[11])});
+        const at=String(row[12]||"").trim(); if(at>_vtUpd) _vtUpd=at;
+      }
+      const _vid={};
+      for(const row of (vturbVidJ.values||[]).slice(1)){
+        const pid=String(row[0]||"").trim().toLowerCase(); if(!pid) continue;
+        _vid[pid]={nome:String(row[1]||"").trim(),pasta:String(row[2]||"").trim(),teste:String(row[3]||"").trim(),criado:String(row[4]||"").trim(),tipo:String(row[5]||"vsl").trim().toLowerCase()};
+      }
+      S.vturb=_vt; S.vturbVid=_vid; S.vturbUpd=_vtUpd||(_vt.length?_vt[_vt.length-1].dia:"");
+      // vídeo por comprador+dia, olhando TODAS as linhas antes da deduplicação (a que tiver código vale)
+      const _vByKey=new Map();
+      for(const r of _retoRaw){
+        if(!r._vsl) continue;
+        const d=r["Data da compra"]||"";
+        const em=(r["Email"]||"").toLowerCase().trim(), ph=(r["Telefone"]||"").replace(/\D/g,"").slice(-10);
+        if(em) _vByKey.set("e:"+em+"|"+d,r._vsl);
+        if(ph.length>=7) _vByKey.set("t:"+ph+"|"+d,r._vsl);
+      }
+      const _vslOf=r=>{
+        if(r._vsl) return r._vsl;
+        const d=r["Data da compra"]||"";
+        const em=(r["Email"]||"").toLowerCase().trim(), ph=(r["Telefone"]||"").replace(/\D/g,"").slice(-10);
+        return (em&&_vByKey.get("e:"+em+"|"+d))||(ph.length>=7&&_vByKey.get("t:"+ph+"|"+d))||null;
+      };
+      const _isFront=r=>r["Nome do produto"]==="Finanzas - Reto 14 Dias";
+      const _paid=r=>r["Status da compra"]==="Paga";
+      // vídeo da PRIMEIRA compra do Reto de cada pessoa (upsell herda esse vídeo)
+      const _first=new Map();   // chave -> {d,pid}
+      const _frontPaid=S.funilRows.filter(r=>_isFront(r)&&_paid(r)&&r["Data da compra"]).sort((a,b)=>(a["Data da compra"]<b["Data da compra"]?-1:a["Data da compra"]>b["Data da compra"]?1:0));
+      for(const r of _frontPaid){
+        const em=(r["Email"]||"").toLowerCase().trim(), ph=(r["Telefone"]||"").replace(/\D/g,"").slice(-10);
+        const v=_vslOf(r); const pid=v?v.pid:null;
+        if(em&&!_first.has("e:"+em)) _first.set("e:"+em,pid);
+        if(ph.length>=7&&!_first.has("t:"+ph)) _first.set("t:"+ph,pid);
+      }
+      const _vv=[];
+      for(const r of S.funilRows){
+        if(!_paid(r)) continue;
+        const d=r["Data da compra"]||""; if(!d) continue;
+        const front=_isFront(r);
+        const em=(r["Email"]||"").toLowerCase().trim(), ph=(r["Telefone"]||"").replace(/\D/g,"").slice(-10);
+        let pid=null;
+        if(front){ const v=_vslOf(r); pid=v?v.pid:null; }
+        else{
+          if(em&&_first.has("e:"+em)) pid=_first.get("e:"+em);
+          else if(ph.length>=7&&_first.has("t:"+ph)) pid=_first.get("t:"+ph);
+          else pid=null;
+        }
+        _vv.push({date:d,prod:r["Nome do produto"]||"",front,valor:parseFloat(r["Valor do produto"])||0,pid,hasBuyer:!!(em||ph.length>=7)});
+      }
+      S.vslVendas=_vv;
+    }catch(ve){ console.error("VSL:",ve); S.vturb=[]; S.vturbVid={}; S.vslVendas=[]; }
     // Build funilRowsByTemp: link each buyer to temp via their Reto purchase adId→campName
     {
       const buyerTemp={};
@@ -19550,6 +19932,144 @@ function getDayMetrics(iso){
 }
 
 // ── Navigation ─────────────────────────────────────────────────────────────
+// ── Aba VSL (só Reto): plays da VTurb × vendas por vídeo ──────────────────
+let _vslSort={col:"up",dir:"desc"};
+function vslSortBy(col){
+  if(_vslSort.col===col) _vslSort.dir=_vslSort.dir==="asc"?"desc":"asc"; else {_vslSort.col=col;_vslSort.dir="desc";}
+  renderVSL();
+}
+function _vslAgg(){
+  const s=S.startDate||"0000-00-00", e=S.endDate||"9999-99-99";
+  const vid=S.vturbVid||{}, vt=S.vturb||[];
+  const isVsl=pid=>!!(vid[pid]&&vid[pid].tipo==="vsl");
+  const isUp =pid=>!!(vid[pid]&&vid[pid].tipo==="upsell");
+  let last=""; for(const x of vt) if(x.dia>last) last=x.dia;
+  const dayTot={};
+  for(const x of vt) if(isVsl(x.pid)) dayTot[x.dia]=(dayTot[x.dia]||0)+x.up;
+  const mk=pid=>({pid,views:0,uv:0,plays:0,up:0,engW:0,fin:0,clicks:0,convV:0,revV:0,inv:0,upHoje:0,vendas:0,fatFront:0,fatUp:0,ups:{}});
+  const P={};
+  const get=pid=>P[pid]||(P[pid]=mk(pid));
+  for(const x of vt){
+    const vsl=isVsl(x.pid);
+    if(x.dia===last&&vsl) get(x.pid).upHoje+=x.up;
+    if(x.dia<s||x.dia>e) continue;
+    const p=get(x.pid);
+    p.views+=x.views; p.uv+=x.uv; p.plays+=x.plays; p.up+=x.up; p.engW+=x.eng*x.up; p.fin+=x.fin; p.clicks+=x.clicks; p.convV+=x.convV; p.revV+=x.revV;
+    if(vsl){
+      const tot=dayTot[x.dia]||0, sp=(S.meta&&S.meta[x.dia]&&S.meta[x.dia].spend)||0;
+      if(tot>0) p.inv+=sp*x.up/tot;   // gasto do dia dividido pela fatia de plays únicos de cada vídeo
+    }
+  }
+  const sem=mk("__sem__");
+  for(const v of (S.vslVendas||[])){
+    if(v.date<s||v.date>e) continue;
+    const p=(v.pid&&isVsl(v.pid))?get(v.pid):sem;
+    if(v.front){ p.vendas++; p.fatFront+=v.valor; }
+    else{ p.fatUp+=v.valor; const u=p.ups[v.prod]||(p.ups[v.prod]={n:0,val:0}); u.n++; u.val+=v.valor; }
+  }
+  let metaTotal=0; for(const d in (S.meta||{})) if(d>=s&&d<=e) metaTotal+=S.meta[d].spend||0;
+  const rows=Object.values(P).filter(p=>isVsl(p.pid)&&(p.up>0||p.vendas>0));
+  const upRows=Object.values(P).filter(p=>isUp(p.pid)&&p.up>0);
+  const tot=mk("__tot__");
+  for(const p of [...rows,sem]){
+    tot.up+=p.up; tot.uv+=p.uv; tot.engW+=p.engW; tot.convV+=p.convV; tot.inv+=p.inv; tot.vendas+=p.vendas; tot.fatFront+=p.fatFront; tot.fatUp+=p.fatUp;
+    for(const k in p.ups){ const u=tot.ups[k]||(tot.ups[k]={n:0,val:0}); u.n+=p.ups[k].n; u.val+=p.ups[k].val; }
+  }
+  const upHojeTot=rows.reduce((a,p)=>a+p.upHoje,0);
+  return {rows,upRows,sem,tot,metaTotal,last,upHojeTot,vid};
+}
+function renderVSL(){
+  const el=document.getElementById("page-vsl"); if(!el) return;
+  if(S.currentFunil==="feo"){ el.innerHTML=`<div style="padding:24px;color:var(--hint)">A aba VSL existe só no Reto.</div>`; return; }
+  const _e=t=>String(t==null?"":t).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+  const A=_vslAgg();
+  const {rows,upRows,sem,tot,metaTotal,last,upHojeTot,vid}=A;
+  const upLbl=["Kit Orden 365","Cero","Mapa del Inversor"];
+  const m=(p)=>{
+    const playRate=p.uv>0?p.up/p.uv*100:0;
+    const eng=p.up>0?p.engW/p.up:0;
+    const conv=p.up>0?p.vendas/p.up*100:0;
+    const convV=p.up>0?p.convV/p.up*100:0;
+    const roasF=p.inv>0?p.fatFront/p.inv:0, roasT=p.inv>0?(p.fatFront+p.fatUp)/p.inv:0;
+    const tr=n=>p.vendas>0?((p.ups[n]?p.ups[n].n:0)/p.vendas*100):0;
+    return {playRate,eng,conv,convV,roasF,roasT,fat:p.fatFront+p.fatUp,tr0:tr(upLbl[0]),tr1:tr(upLbl[1]),tr2:tr(upLbl[2]),
+            pctP:tot.up>0?p.up/tot.up*100:0,pctH:upHojeTot>0?p.upHoje/upHojeTot*100:0,nome:(vid[p.pid]&&vid[p.pid].nome)||p.pid};
+  };
+  const dec=rows.map(p=>({p,x:m(p)}));
+  const keyOf={up:r=>r.p.up,hoje:r=>r.x.pctH,per:r=>r.x.pctP,inv:r=>r.p.inv,pr:r=>r.x.playRate,eng:r=>r.x.eng,vendas:r=>r.p.vendas,conv:r=>r.x.conv,convV:r=>r.x.convV,tr0:r=>r.x.tr0,tr1:r=>r.x.tr1,tr2:r=>r.x.tr2,fat:r=>r.x.fat,roasF:r=>r.x.roasF,roasT:r=>r.x.roasT,nome:r=>r.x.nome};
+  const kf=keyOf[_vslSort.col]||keyOf.up;
+  dec.sort((a,b)=>{const va=kf(a),vb=kf(b); const c=typeof va==="string"?va.localeCompare(vb):va-vb; return _vslSort.dir==="asc"?c:-c;});
+  const semM=m(sem), totM=m(tot);
+  let best=null; for(const r of dec){ if(r.p.up>=500&&(!best||r.x.conv>best.x.conv)) best=r; }
+  const semPct=tot.vendas>0?sem.vendas/tot.vendas*100:0;
+  const th=(lbl,col,align)=>{const act=_vslSort.col===col; const arrow=act?(_vslSort.dir==="asc"?"▲":"▼"):"";
+    return `<th onclick="vslSortBy('${col}')" style="padding:10px 12px;text-align:${align||"right"};font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:${act?"var(--text)":"var(--hint)"};cursor:pointer;user-select:none;border-bottom:1px solid var(--border);white-space:nowrap">${lbl}<span style="color:${act?"#60a5fa":"var(--hint)"};font-size:9px;margin-left:3px">${arrow}</span></th>`;};
+  const thp=(lbl,align)=>`<th style="padding:10px 12px;text-align:${align||"right"};font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--hint);border-bottom:1px solid var(--border);white-space:nowrap">${lbl}</th>`;
+  const td="padding:9px 12px;text-align:right;font-size:11px;border-bottom:1px solid var(--border);white-space:nowrap";
+  const f1=n=>(n||0).toFixed(1)+"%", f2=n=>(n||0).toFixed(2)+"%", fx=n=>n>0?n.toFixed(2)+"x":"—";
+  const nf=n=>Math.round(n||0).toLocaleString("pt-BR");
+  const thumb=pid=>`<img src="https://cdn.converteai.net/${VTURB_COMPANY_ID}/players/${pid}/thumbnail.jpg" width="56" height="32" style="object-fit:cover;border-radius:4px;background:var(--surf);display:block" onerror="this.style.visibility='hidden'">`;
+  const rowHtml=(r)=>{
+    const p=r.p,x=r.x,v=vid[p.pid]||{};
+    const ativo=p.upHoje>0;
+    return `<tr>
+      <td style="${td};text-align:left">${thumb(p.pid)}</td>
+      <td style="${td};text-align:left;white-space:normal;min-width:220px"><div style="font-weight:600;color:var(--text-strong)">${_e(v.nome||p.pid)}</div><div style="font-size:9px;color:var(--hint);margin-top:2px">${_e(v.teste||"")}${v.teste&&v.pasta?" · ":""}${_e((v.pasta||"").split(" / ").slice(-1)[0])}</div></td>
+      <td style="${td};text-align:center"><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${ativo?"#34d399":"#f87171"}" title="${ativo?"recebeu plays no último dia":"sem plays no último dia"}"></span></td>
+      <td style="${td}">${f1(x.pctH)}</td><td style="${td}">${f1(x.pctP)}</td>
+      <td style="${td}">${fBRL(p.inv)}</td><td style="${td}">${nf(p.up)}</td>
+      <td style="${td}">${f1(x.playRate)}</td><td style="${td}">${f1(x.eng)}</td>
+      <td style="${td};font-weight:700">${nf(p.vendas)}</td><td style="${td};font-weight:700;color:#34d399">${f2(x.conv)}</td><td style="${td};color:var(--hint)">${f2(x.convV)}</td>
+      <td style="${td}">${f1(x.tr0)}</td><td style="${td}">${f1(x.tr1)}</td><td style="${td}">${f1(x.tr2)}</td>
+      <td style="${td}">${fBRL(x.fat)}</td><td style="${td}">${fx(x.roasF)}</td><td style="${td};font-weight:700">${fx(x.roasT)}</td>
+    </tr>`;
+  };
+  const semRow=`<tr style="background:rgba(255,255,255,.03)">
+      <td style="${td}"></td><td style="${td};text-align:left;font-weight:600;color:var(--hint)">Sem código<div style="font-size:9px;font-weight:400;margin-top:2px">vendas sem vídeo identificado (${semPct.toFixed(0)}% das vendas)</div></td><td style="${td}"></td>
+      <td style="${td}">—</td><td style="${td}">—</td><td style="${td}">—</td><td style="${td}">—</td><td style="${td}">—</td><td style="${td}">—</td>
+      <td style="${td};font-weight:700">${nf(sem.vendas)}</td><td style="${td}">—</td><td style="${td}">—</td>
+      <td style="${td}">${f1(semM.tr0)}</td><td style="${td}">${f1(semM.tr1)}</td><td style="${td}">${f1(semM.tr2)}</td>
+      <td style="${td}">${fBRL(semM.fat)}</td><td style="${td}">—</td><td style="${td}">—</td></tr>`;
+  const totRow=`<tr style="background:rgba(59,130,246,.07);font-weight:700">
+      <td style="${td}"></td><td style="${td};text-align:left">Total (inclui sem código)</td><td style="${td}"></td>
+      <td style="${td}">100%</td><td style="${td}">100%</td><td style="${td}">${fBRL(tot.inv)}</td><td style="${td}">${nf(tot.up)}</td>
+      <td style="${td}">${f1(totM.playRate)}</td><td style="${td}">${f1(totM.eng)}</td>
+      <td style="${td}">${nf(tot.vendas)}</td><td style="${td};color:#34d399">${f2(totM.conv)}</td><td style="${td};color:var(--hint)">${f2(totM.convV)}</td>
+      <td style="${td}">${f1(totM.tr0)}</td><td style="${td}">${f1(totM.tr1)}</td><td style="${td}">${f1(totM.tr2)}</td>
+      <td style="${td}">${fBRL(totM.fat)}</td><td style="${td}">${fx(totM.roasF)}</td><td style="${td}">${fx(totM.roasT)}</td></tr>`;
+  const upTable=upRows.length?`
+    <div class="section-lbl">Vídeos de upsell / downsell</div>
+    <div style="background:var(--card);border:1px solid var(--border);border-radius:14px;overflow:auto;margin-bottom:20px">
+      <table style="width:100%;border-collapse:collapse;font-size:11px"><thead><tr>${thp("","left")}${thp("Vídeo","left")}${thp("Plays únicos")}${thp("Play rate")}${thp("Engaj.")}${thp("Cliques")}${thp("Vendas VTurb")}${thp("Conv. VTurb")}</tr></thead><tbody>
+      ${upRows.sort((a,b)=>b.up-a.up).map(p=>{const v=vid[p.pid]||{};return `<tr><td style="${td};text-align:left">${thumb(p.pid)}</td><td style="${td};text-align:left;white-space:normal"><div style="font-weight:600;color:var(--text-strong)">${_e(v.nome||p.pid)}</div><div style="font-size:9px;color:var(--hint);margin-top:2px">${_e((v.pasta||"").split(" / ").slice(-1)[0])}</div></td><td style="${td}">${nf(p.up)}</td><td style="${td}">${f1(p.uv>0?p.up/p.uv*100:0)}</td><td style="${td}">${f1(p.up>0?p.engW/p.up:0)}</td><td style="${td}">${nf(p.clicks)}</td><td style="${td}">${nf(p.convV)}</td><td style="${td}">${f2(p.up>0?p.convV/p.up*100:0)}</td></tr>`;}).join("")}
+      </tbody></table></div>`:"";
+  el.innerHTML=`
+    <div class="hdr" style="margin-bottom:6px">
+      <div>
+        <div class="hdr-title">VSL — vídeos da VTurb × vendas</div>
+        <div class="hdr-sub">dados da VTurb até ${S.vturbUpd||last||"—"} · ${rows.length} vídeos com plays no período · último dia da base: ${last||"—"}</div>
+      </div>
+    </div>
+    ${(S.vturb||[]).length?"":`<div class="err">Sem dados nas abas "Base VTurb - Reto" e "Base VTurb - vídeos - Reto". Peça a carga/atualização da VTurb.</div>`}
+    <div class="section-lbl">Resumo do período</div>
+    <div style="display:grid;grid-template-columns:repeat(6,1fr);gap:13px;margin-bottom:20px">
+      <div class="kc"><div class="kc-lbl">Investimento (Meta)</div><div class="kc-val" style="font-size:18px">${fBRL(metaTotal)}</div><div class="kc-sub">${fBRL(tot.inv)} distribuído nos vídeos</div></div>
+      <div class="kc"><div class="kc-lbl">Plays únicos (VSLs)</div><div class="kc-val" style="font-size:18px">${nf(tot.up)}</div></div>
+      <div class="kc"><div class="kc-lbl">Vendas Reto</div><div class="kc-val" style="font-size:18px">${nf(tot.vendas)}</div><div class="kc-sub">${nf(sem.vendas)} sem código</div></div>
+      <div class="kc"><div class="kc-lbl">Conversão</div><div class="kc-val" style="font-size:18px;color:#34d399">${f2(totM.conv)}</div><div class="kc-sub">VTurb: ${f2(totM.convV)}</div></div>
+      <div class="kc"><div class="kc-lbl">ROAS total</div><div class="kc-val" style="font-size:18px">${fx(totM.roasT)}</div><div class="kc-sub">front ${fx(totM.roasF)}</div></div>
+      <div class="kc"><div class="kc-lbl">Maior conversão</div><div class="kc-val" style="font-size:14px;line-height:1.3">${best?_e(best.x.nome):"—"}</div><div class="kc-sub">${best?f2(best.x.conv)+" · "+nf(best.p.up)+" plays":"mín. 500 plays únicos"}</div></div>
+    </div>
+    <div class="section-lbl">VSLs (vídeos de front)</div>
+    <div style="background:var(--card);border:1px solid var(--border);border-radius:14px;overflow:auto;margin-bottom:8px">
+      <table style="width:100%;border-collapse:collapse;font-size:11px"><thead><tr>
+        ${thp("","left")}${th("Vídeo","nome","left")}${thp("Status","center")}${th("% tráfego hoje","hoje")}${th("% tráfego período","per")}${th("Investimento","inv")}${th("Plays únicos","up")}${th("Play rate","pr")}${th("Engaj.","eng")}${th("Vendas","vendas")}${th("Conversão","conv")}${th("Conv. VTurb","convV")}${th("TR Kit Orden","tr0")}${th("TR Cero","tr1")}${th("TR Mapa","tr2")}${th("Faturamento","fat")}${th("ROAS front","roasF")}${th("ROAS total","roasT")}
+      </tr></thead><tbody>${dec.map(rowHtml).join("")}${semRow}${totRow}</tbody></table>
+    </div>
+    <div style="font-size:10px;color:var(--hint);margin-bottom:22px;line-height:1.5">Investimento é uma estimativa: o gasto do Meta de cada dia é dividido pela fatia de plays únicos de cada vídeo no dia. Upsells herdam o vídeo da primeira compra do Reto da mesma pessoa (e-mail ou telefone). “Maior conversão” só considera vídeos com 500+ plays únicos. Dia = fuso do México (UTC-6).</div>
+    ${upTable}`;
+}
+
 function switchFunil(id){
   const prev=S.currentFunil;
   S.currentFunil=id;
@@ -19559,7 +20079,7 @@ function switchFunil(id){
   // If current page doesn't exist in new funil, go to principal
   const distPages=["principal","anuncios","resumo"];
   const aquecPages=["principal","anuncios","resumo"];
-  const retoPages=["principal","trafego","funil","anuncios","resumo"];
+  const retoPages=["principal","trafego","funil","anuncios","vsl","resumo"];
   const feoPages=["principal","trafego","funil","anuncios","resumo"];
   // MDI_HOOK — o mdi_out26 tem páginas próprias; renderHeader cuida da troca.
   if(id==="mdi"){ render(); return; }
@@ -19586,7 +20106,7 @@ function applyQuick(k){
   const t=todayISO();
   function _mesAnt(){const d=nowSP();const last=new Date(d.getFullYear(),d.getMonth(),0);const y=last.getFullYear();const m=String(last.getMonth()+1).padStart(2,"0");const ld=String(last.getDate()).padStart(2,"0");return{s:`${y}-${m}-01`,e:`${y}-${m}-${ld}`};}
   const map={hoje:()=>({s:t,e:t}),ontem:()=>{const y=yesterdayISO();return{s:y,e:y}},
-    "3d":()=>({s:nDaysAgoISO(2),e:t}),"7d":()=>({s:nDaysAgoISO(6),e:t}),
+    "3d":()=>({s:nDaysAgoISO(3),e:yesterdayISO()}),"7d":()=>({s:nDaysAgoISO(7),e:yesterdayISO()}),
     "mes-ant":_mesAnt,mes:()=>({s:firstOfMonthISO(),e:t})};
   const r=map[k]?.();if(!r)return;
   S.startDate=r.s;S.endDate=r.e;S.activeQuick=k;
@@ -22501,6 +23021,7 @@ function render(){
     else if(S.currentPage==="trafego") renderTrafego();
     else if(S.currentPage==="anuncios") renderAnuncios();
     else if(S.currentPage==="funil") renderFunil();
+    else if(S.currentPage==="vsl") renderVSL();
     else if(S.currentPage==="resumo") renderResumo();
   }
 
