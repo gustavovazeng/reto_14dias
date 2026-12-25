@@ -19132,7 +19132,8 @@ async function fetchSheetPaged(tab, lastCol="L", pageSize=5000, sheetId=SHEET_ID
 // ── Webinário do Mapa (oferta q78ybd8x) ─────────────────────────────────────
 // O webinário recebe compradores do Reto E do Cero. Cada venda conta UMA vez,
 // no funil da PRIMEIRA compra de front da pessoa ("first click") dentro dos 30
-// dias antes do webinário. Quem não é encontrado não entra em lugar nenhum. Vale para o Reto e para o Cero: o bloco do
+// dias antes do webinário; sem compra nesse prazo, no da compra mais recente.
+// Quem não é encontrado não entra em lugar nenhum. Vale para o Reto e para o Cero: o bloco do
 // Cero lê o mesmo resultado por window.webinarioMapa().
 const WEB_MAPA_OFFERS=new Set(["q78ybd8x"]);   // novo webinário: acrescente o código aqui
 // Ofertas já conhecidas da aba Mapa Ascensao; qualquer outra gera aviso no quadro.
@@ -19140,9 +19141,6 @@ const MAPA_ASC_CONHECIDAS=new Set(["q78ybd8x","uhrn50mn","682nnc18","5hbs9dx9","
 // Front do Cero (as mesmas ofertas do dashboard do Cero)
 const CERO_FRONT_VSL=new Set(["47eb3ha1","ogxqru6y","5aaywb20","mdkhrxli","91qyc39u","kco7dywx"]);
 const WEB_MAPA_JANELA=30;   // dias antes da compra no webinário
-// Quem comprou Reto ou Cero, mas só antes da janela:
-// "fora" = não entra em nenhum funil | "recente" = vai para a compra mais recente
-const WEB_MAPA_SO_ANTIGA="fora";
 let _webMapa=null, _webMapaOk=()=>{}, _webMapaP=new Promise(ok=>{_webMapaOk=ok;});
 window.webinarioMapa=async force=>{ if(force) await loadData(true); return _webMapaP; };
 function atribuirWebinarioMapa(ascRows,retoFront,ceroFront){
@@ -19169,7 +19167,7 @@ function atribuirWebinarioMapa(ascRows,retoFront,ceroFront){
     }
     const antesDoWeb=[...compras].filter(c=>c.d<=r["Data da compra"]).sort(antes);
     const inicio=subDays(r["Data da compra"],WEB_MAPA_JANELA);
-    const compra=antesDoWeb.find(c=>c.d>=inicio)||(WEB_MAPA_SO_ANTIGA==="recente"?antesDoWeb[antesDoWeb.length-1]:undefined);
+    const compra=antesDoWeb.find(c=>c.d>=inicio)||antesDoWeb[antesDoWeb.length-1];   // sem compra na janela: a mais recente
     const funil=compra?compra.funil:"";
     // Contato da compra de front, para temperatura, campanha e vídeo casarem
     return {...r,...(compra?{"Email":compra.r["Email"],"Telefone":compra.r["Telefone"]}:{}),_webAtrib:funil};
@@ -19195,7 +19193,7 @@ window.quadroWebinarioMapa=(start,end)=>{
     <thead><tr style="color:var(--hint);font-size:10px;text-transform:uppercase;letter-spacing:.08em">
       <th style="text-align:left;padding:7px 10px">Funil da primeira compra</th><th style="text-align:right;padding:7px 10px">Vendas</th><th style="text-align:right;padding:7px 10px">Faturamento</th></tr></thead>
     <tbody>${linha("Reto",de("reto"))}${linha("Cero",de("cero"))}${linha("Total do webinário",pagas,true)}</tbody></table>
-    <p style="font-size:10px;color:var(--hint);margin-top:10px">Oferta ${[...WEB_MAPA_OFFERS].join(", ")}, no período escolhido e em todas as temperaturas. Cada venda conta uma única vez. Vale a primeira compra do Reto ou do Cero nos ${WEB_MAPA_JANELA} dias antes do webinário.</p>
+    <p style="font-size:10px;color:var(--hint);margin-top:10px">Oferta ${[...WEB_MAPA_OFFERS].join(", ")}, no período escolhido e em todas as temperaturas. Cada venda conta uma única vez. Vale a primeira compra do Reto ou do Cero nos ${WEB_MAPA_JANELA} dias antes do webinário; sem compra nesse prazo, a mais recente.</p>
     ${novas?`<p style="font-size:12px;color:var(--amber);margin-top:8px">⚠️ Oferta do Mapa sem cadastro: ${novas}. Essas vendas ainda não entram em nenhum funil.</p>`:""}`);
 };
 
