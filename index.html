@@ -6997,14 +6997,15 @@ const FUNIL_NOME = "Finanzas - Cero";
 // oferta listada em "offers" — compra do mesmo produto em outra oferta é de
 // outro funil e fica de fora.
 //
-// A ascensão 2 ainda não existe: fica sem aba e sem oferta, e por isso não
-// aparece em lugar nenhum. Para ativar, basta preencher sheet/offers/label
-// dela — nada mais precisa mudar.
+// A ascensão 2 é o WEBINÁRIO do Mapa (oferta q78ybd8x). Ele recebe compradores
+// do Reto e do Cero, então as linhas NÃO saem direto da aba: vêm de
+// window.webinarioMapa() (script da raiz), que dá cada venda a um único funil,
+// o da PRIMEIRA compra da pessoa. Aqui entram só as que são do Cero.
 const ASCENSOES_ATIVAS = true;
 const FUNIL_PRODUTOS = [
   {id:"front", label:"Cero a Inversor",    step:"Entrada (Front-end)", fill:"#1d4ed8", text:"#dbeafe", sheet:SHEET_CERO,     offers:["3c55807d"]},
   {id:"asc1",  label:"Mapa del Inversor",  step:"Upsell 1",            fill:"#92400e", text:"#fef3c7", sheet:SHEET_MAPA_ASC, offers:["uhrn50mn"]},
-  {id:"asc2",  label:"Ascensão 2",           step:"Upsell 2",            fill:"#065f46", text:"#d1fae5", sheet:"",             offers:[]},
+  {id:"asc2",  label:"Webinário",          step:"Upsell 2",            fill:"#065f46", text:"#d1fae5", sheet:SHEET_MAPA_ASC, offers:["q78ybd8x"], atribuido:true},
 ];
 const FRONT_ID = FUNIL_PRODUTOS[0].id;
 // Entram no funil o front-end e as ascensões já configuradas (aba + oferta).
@@ -7715,6 +7716,12 @@ async function loadData(force=false){
     console.log("[vturb]",S.vturbRows.length,"linhas dia×vídeo |",Object.keys(S.vturbVids).length,"vídeos");
   }catch(ev){ console.warn("[vturb] falhou:",ev.message); S.vturbRows=[]; S.vturbVids={}; }
   console.log("[sheets] Meta:",mj.values.length-1,"linhas |",_salesTabs.map(t=>`${t}: ${salesByTab[t].values.length-1}`).join(" | "));
+  // Webinário do Mapa: atribuição feita na raiz (fora dela, fica sem webinário)
+  let _webCero=[];
+  if(window.webinarioMapa){
+    const _w=await window.webinarioMapa(force);
+    if(_w&&!_w.erro) _webCero=_w.rows.filter(r=>r._webAtrib==="cero");
+  }
   S.loading=false; S.error=null;
 
   try{
@@ -7918,7 +7925,7 @@ async function loadData(force=false){
 
     // ── Funil: front-end + ascensões (cruzamento por comprador é feito
     // em buildFunilData, por e-mail / CPF / telefone) ──────────────────────
-    S.funilRows=FUNIL_ATIVO.flatMap(p=>(p.id===FRONT_ID?retoRows:rowsOf(p)).map(r=>({...r,"Nome do produto":p.label,_prod:p.id})));
+    S.funilRows=FUNIL_ATIVO.flatMap(p=>(p.id===FRONT_ID?retoRows:p.atribuido?_webCero:rowsOf(p)).map(r=>({...r,"Nome do produto":p.label,_prod:p.id})));
     // Aba VSL: vendas pagas com o vídeo (sck) de cada uma
     S.vslVendas=S.funilRows.filter(r=>r["Status da compra"]==="Paga").map(r=>({
       d:r["Data da compra"]||"", prod:r._prod,
@@ -9050,12 +9057,13 @@ function renderAnuncios(){
     let _cCero=0,_cMapa=0;
     for(const ek of campEvKeys){
       const prods=keyToProds.get(ek)||new Set();
-      if(ASC1&&(prods.has(ASC1.id)||(ASC2&&prods.has(ASC2.id)))) _cCero++;
+      if(ASC1&&prods.has(ASC1.id)) _cCero++;
+      if(ASC2&&prods.has(ASC2.id)) _cMapa++;
     }
     campRows.push({campName,spend:cSpend,clicks:cClicks,impressions:cImpr,
       qtd:cQtd,valor:campFunilRev,valorFront:cValor,
       trCero:campEvKeys.size>0?(_cCero/campEvKeys.size)*100:0,
-      trMapa:_cCero>0?(_cMapa/_cCero)*100:0,
+      trMapa:campEvKeys.size>0?(_cMapa/campEvKeys.size)*100:0,
       cpc:cClicks>0?cSpend/cClicks:0,
       ctr:cImpr>0?(cClicks/cImpr)*100:0,
       cpm:cImpr>0?(cSpend/cImpr)*1000:0,
@@ -9174,11 +9182,12 @@ function renderAnuncios(){
       let _aCero=0,_aMapa=0;
       for(const ek of adEvKeys){
         const prods=keyToProds.get(ek)||new Set();
-        if(ASC1&&(prods.has(ASC1.id)||(ASC2&&prods.has(ASC2.id)))) _aCero++;
+        if(ASC1&&prods.has(ASC1.id)) _aCero++;
+        if(ASC2&&prods.has(ASC2.id)) _aMapa++;
       }
       rows.push({advCode,adName:dd.metaByAd[advCode]?.adName||advCode,campName:dd.metaByAd[advCode]?.campName||"",spend,clicks,impressions,qtd,valor,igUrl,
         trCero:adEvKeys.size>0?(_aCero/adEvKeys.size)*100:0,
-        trMapa:_aCero>0?(_aMapa/_aCero)*100:0,
+        trMapa:adEvKeys.size>0?(_aMapa/adEvKeys.size)*100:0,
         cpc:clicks>0?spend/clicks:0,
         ctr:impressions>0?(clicks/impressions)*100:0,
         cpm:impressions>0?(spend/impressions)*1000:0,
@@ -9926,7 +9935,7 @@ function buildFunilData(rows, start, end, funil){
     const status = normalizeStatus((r["Status da compra"]||"").trim());
     const valor  = (parseFloat(r["Valor do produto"])||0);
     const taxa   = parseBRLAbs(r["Taxa da plataforma"]);
-    buyer.products.push({id:prodId, date:d, status, valor, taxa});
+    buyer.products.push({id:prodId, date:d, status, valor, taxa, web:!!r._webAtrib});
   }
 
   // Conta: só conta produtos comprados APÓS a primeira compra do manual (status Paga)
@@ -10014,7 +10023,7 @@ function buildFunilData(rows, start, end, funil){
     if(!mainPurchases.length) continue;
     const mainDate = mainPurchases[0].date;
     const others = paid.filter(p=>{
-      if(OB_FAT_IDS.has(p.id)) return false; // OBs já contados acima
+      if(OB_FAT_IDS.has(p.id)||p.web) return false; // OBs já contados acima; webinário atribuído é contado à parte
       // Tolerância de 1 dia: order bumps são simultâneos mas Hotmart pode gravar
       // o upsell como data local do comprador (ex: México GMT-6) e o principal como UTC,
       // resultando em 1 dia de diferença aparente.
@@ -10028,6 +10037,14 @@ function buildFunilData(rows, start, end, funil){
       fat[p.id]=(fat[p.id]||0)+p.valor;
       taxa[p.id]=(taxa[p.id]||0)+(p.taxa||0);
     }
+  }
+  // Webinário do Mapa: a venda já chega atribuída a este funil pela primeira
+  // compra da pessoa, então conta direto (uma vez), sem novo cruzamento.
+  for(const r of filtered){
+    if(!r._webAtrib||normalizeStatus((r["Status da compra"]||"").trim())!=="Paga") continue;
+    const pid=classifyProduct(r["Nome do produto"],f); if(!pid) continue;
+    counts[pid]=(counts[pid]||0)+1;
+    fat[pid]=(fat[pid]||0)+(parseFloat(r["Valor do produto"])||0);
   }
 
   const manualCount = counts[primaryId] || 1;
@@ -10064,7 +10081,6 @@ function buildFunilData(rows, start, end, funil){
       // ids de outro dashboard ("cero", "mapa_asc"…): eles não existem no Cero
       // e a taxa zera mesmo com as vendas aparecendo nos cards.
       const _upsell1Id=getFunilSteps(f)[1]?.id;
-      const _upsell2Id=getFunilSteps(f)[2]?.id;
       if(!manualCount||!_upsell1Id) return 0;
       let cnt=0;
       for(const [,buyer] of buyers){
@@ -10074,31 +10090,17 @@ function buildFunilData(rows, start, end, funil){
           &&(!start||p.date>=start)&&(!end||p.date<=end))
           .sort((a,b)=>a.date.localeCompare(b.date))[0];
         if(!mp) continue;
-        // conta quem comprou upsell1 OR upsell2 (Mapa + Webinário somados)
-        const ascendeu=paid.some(p=>(p.id===_upsell1Id||(_upsell2Id&&p.id===_upsell2Id))&&p.date>=mp.date);
+        // só o Mapa do upsell: o webinário tem taxa própria (taxaMapa)
+        const ascendeu=paid.some(p=>p.id===_upsell1Id&&p.date>=mp.date);
         if(ascendeu) cnt++;
       }
       return (cnt/manualCount)*100;
     })(),
+    // Webinário: base = compradores do front (é aberto a todos eles, não só a
+    // quem comprou o Mapa no upsell)
     taxaMapa: (function(){
-      const _upsell1Id=getFunilSteps(f)[1]?.id;
-      const _upsell2Id=getFunilSteps(f)[2]?.id;
-      const _upsell2bId=getFunilSteps(f)[3]?.id; // webinário (paralelo ao mapa)
-      const upsell1Count=counts[_upsell1Id||""]||0;
-      if(!_upsell2Id||!upsell1Count) return 0;
-      let cnt=0;
-      for(const [,buyer] of buyers){
-        const paid=buyer.products.filter(p=>p.status==="Paga");
-        // compra do upsell1 deve estar dentro do período filtrado
-        const cp=paid.filter(p=>p.id===_upsell1Id
-          &&(!start||p.date>=start)&&(!end||p.date<=end))
-          .sort((a,b)=>a.date.localeCompare(b.date))[0];
-        if(!cp) continue;
-        // conta mapa OR webinário (ambos são upsell 2 paralelos)
-        const comprou=paid.some(p=>(p.id===_upsell2Id||(_upsell2bId&&p.id===_upsell2bId))&&p.date>=cp.date);
-        if(comprou) cnt++;
-      }
-      return (cnt/upsell1Count)*100;
+      const _webId=getFunilSteps(f)[2]?.id;
+      return _webId&&counts[primaryId]>0?((counts[_webId]||0)/counts[primaryId])*100:0;
     })(),
     statusCounts, statusVals, statusByProd, buyers,
   };
@@ -10133,7 +10135,7 @@ function renderFunil(){
   const cnt4=s4?counts[s4.id]||0:0;
   const cnt5=s5?counts[s5.id]||0:0;
   const pct1=cnt0>0?(cnt1/cnt0)*100:0;
-  const pct2=cnt1>0?(cnt2/cnt1)*100:0;
+  const pct2=cnt0>0?(cnt2/cnt0)*100:0;   // webinário sobre o front
 
   const roasC=statusColor(roas,META_ROAS,true);
   const lucroC=lucro>=0?"var(--green)":"var(--red)";
@@ -10208,7 +10210,7 @@ function renderFunil(){
     // não-FEO: cascata
     svgSteps.push({...s0,count:cnt0,fat:fat[s0.id]||0,w:SW,pct:"100%"});
     if(s1) svgSteps.push({...s1,count:cnt1,fat:fat[s1.id]||0,w:Math.max(SW*(pct1/100),40),pct:`${pct1.toFixed(1)}% dos compradores ${s0.label}`});
-    if(s2) svgSteps.push({...s2,count:cnt2,fat:fat[s2.id]||0,w:Math.max(SW*(pct2/100)*(pct1/100),30),pct:`${pct2.toFixed(1)}% dos compradores ${s1?.label||""}`});
+    if(s2) svgSteps.push({...s2,count:cnt2,fat:fat[s2.id]||0,w:Math.max(SW*(pct2/100),30),pct:`${pct2.toFixed(1)}% dos compradores ${s0.label}`});
     SH=svgSteps.length*(BH+GAP)-GAP;
     svgSteps.forEach((s,i)=>{
       const y=i*(BH+GAP);
@@ -10250,7 +10252,7 @@ function renderFunil(){
       if(pid!==primaryId){
         const em=(r["Email"]||"").toLowerCase().trim();
         const tel=(r["Telefone"]||"").replace(/\D/g,"");
-        const ok=(em&&validBuyerKeys.has("e:"+em))||(tel&&validBuyerKeys.has("t:"+tel));
+        const ok=r._webAtrib||(em&&validBuyerKeys.has("e:"+em))||(tel&&validBuyerKeys.has("t:"+tel));
         if(!ok) continue;
       }
       if(!meses[mes]){meses[mes]={fat:0};steps.forEach(s=>{meses[mes][s.id]=0;});}
@@ -10334,7 +10336,7 @@ function renderFunil(){
             const n1=s1?d[s1.id]||0:0;
             const n2=s2?d[s2.id]||0:0;
             const tr1=n0>0?(n1/n0*100):0;
-            const tr2=n1>0?(n2/n1*100):0;
+            const tr2=n0>0?(n2/n0*100):0;
             const bw=Math.round((n0/maxPrimary)*72);
             const [y2,mo]=m.split("-");
             const tr1C=tr1>=30?"var(--green)":tr1>=15?"var(--amber)":"var(--muted)";
@@ -10426,7 +10428,7 @@ function renderFunil(){
       if(_pid!==s0.id){
         var _em=(_r["Email"]||"").toLowerCase().trim();
         var _tel=(_r["Telefone"]||"").replace(/\D/g,"");
-        if(!(_em&&_vbk.has("e:"+_em))&&!(_tel&&_vbk.has("t:"+_tel))) continue;
+        if(!_r._webAtrib&&!(_em&&_vbk.has("e:"+_em))&&!(_tel&&_vbk.has("t:"+_tel))) continue;
       }
       if(_pid===s0.id) _dmap[_rd].reto++;
       else if(_pid===s1.id) _dmap[_rd].cero++;
@@ -10439,7 +10441,7 @@ function renderFunil(){
       _trPoints.push({label:_dp[2]+"/"+_dp[1],date:_ds2,
         reto:_dR,cero:_dC,mapa:_dM,
         trCero:_dR>0?(_dC/_dR)*100:0,
-        trMapa:_dC>0?(_dM/_dC)*100:0});
+        trMapa:_dR>0?(_dM/_dR)*100:0});
     }
   }
   el.innerHTML=`
@@ -10467,7 +10469,7 @@ function renderFunil(){
           }).join("")
         : [
             s1?`<div class="kc"><div class="kc-lbl">Take rate ${s1.label.split(" ")[0]}</div><div class="kc-val kc-val-sm">${taxaAscensao.toFixed(1)}%</div><div class="kc-sub">${cnt1} de ${cnt0} compraram</div></div>`:"",
-            s2?`<div class="kc"><div class="kc-lbl">Take rate ${s2.label.split(" ")[0]}</div><div class="kc-val kc-val-sm" style="color:#34d399">${(taxaMapa||0).toFixed(1)}%</div><div class="kc-sub">${cnt2} de ${cnt1} compraram</div></div>`:"",
+            s2?`<div class="kc"><div class="kc-lbl">Take rate ${s2.label.split(" ")[0]}</div><div class="kc-val kc-val-sm" style="color:#34d399">${(taxaMapa||0).toFixed(1)}%</div><div class="kc-sub">${cnt2} de ${cnt0} compraram</div></div>`:"",
           ].join("")
       }
       ${ticketCards}
@@ -10485,6 +10487,7 @@ function renderFunil(){
       </div>
     </div>
 
+    ${window.quadroWebinarioMapa?window.quadroWebinarioMapa(S.startDate||"",S.endDate||""):""}
     <div style="background:var(--card);border:1px solid var(--border);border-radius:14px;padding:20px;margin-bottom:20px">
       <div style="display:flex;gap:6px;margin-bottom:16px;border-bottom:1px solid var(--border);padding-bottom:12px">
         ${tabs.map(t=>`<button onclick="CERO.setAnaTab('${t.k}')" style="font-size:11px;font-weight:600;padding:5px 13px;border-radius:8px;border:1px solid ${S.aTab===t.k?"rgba(96,165,250,.4)":"var(--border)"};background:${S.aTab===t.k?"rgba(59,130,246,.16)":"transparent"};color:${S.aTab===t.k?"#93c5fd":"var(--muted)"};cursor:pointer;font-family:'DM Sans',sans-serif;transition:all .15s">${t.l}</button>`).join("")}
@@ -10518,7 +10521,7 @@ function renderFunil(){
         drawLineChart("c-tr-mapa",_trPoints,"trMapa",function(v){return v.toFixed(1)+"%";},"#34d399",null,null,trW2,170);
         setupTip("c-tr-mapa","t-tr-mapa",_trPoints,[
           {key:"trMapa",color:"#34d399",name:"Take rate "+shortLbl(s2),fmt:function(v){return v.toFixed(1)+"%";}},
-          {key:"cero",color:"var(--muted)",name:"Vendas "+shortLbl(s1),fmt:function(v){return v+" vdas";}},
+          {key:"reto",color:"var(--muted)",name:"Vendas "+shortLbl(s0),fmt:function(v){return v+" vdas";}},
           {key:"mapa",color:"#34d399",name:"Vendas "+shortLbl(s2),fmt:function(v){return v+" vdas";}}
         ],52,12);
       }
@@ -18002,6 +18005,7 @@ const SHEET_RETO = "Vendas Hotmart - Reto";
 const SHEET_CERO = "Vendas Hotmart - Cero";
 const SHEET_MAPA = "Vendas Hotmart - Mapa";
 const SHEET_MAPA_ASC_RETO = "Vendas Hotmart - Mapa Ascensao"; // webinário (oferta 5hbs9dx9)
+const SHEET_CERO_VSL_WEB = "Vendas Hotmart - Cero VSL"; // front do Cero: só para atribuir o webinário do Mapa
 const SHEET_WHOP_RETO     = "Vendas Whop - Reto";
 const SHEET_WHOP_CERO     = "Vendas Whop - Cero";   // upsell Cero via Whop
 const SHEET_WHOP_AUTO     = "Vendas Whop - Automatizado"; // webhook checkoutbuilder (múlt. produtos)             // nova plataforma (USD, sem OB)
@@ -19125,14 +19129,84 @@ async function fetchSheetPaged(tab, lastCol="L", pageSize=5000, sheetId=SHEET_ID
   return {values:allValues};
 }
 
+// ── Webinário do Mapa (oferta q78ybd8x) ─────────────────────────────────────
+// O webinário recebe compradores do Reto E do Cero. Cada venda conta UMA vez,
+// no funil da PRIMEIRA compra de front da pessoa ("first click"). Quem não é
+// encontrado fica em "sem origem". Vale para o Reto e para o Cero: o bloco do
+// Cero lê o mesmo resultado por window.webinarioMapa().
+const WEB_MAPA_OFFERS=new Set(["q78ybd8x"]);   // novo webinário: acrescente o código aqui
+// Ofertas já conhecidas da aba Mapa Ascensao; qualquer outra gera aviso no quadro.
+const MAPA_ASC_CONHECIDAS=new Set(["q78ybd8x","uhrn50mn","682nnc18","5hbs9dx9","ryz99o7l","96zxeqq5","lbnv4ree","yvzn1xzy"]);
+// Front do Cero (as mesmas ofertas do dashboard do Cero)
+const CERO_FRONT_VSL=new Set(["47eb3ha1","ogxqru6y","5aaywb20","mdkhrxli","91qyc39u","kco7dywx"]);
+// Origem conferida à mão, pela data/hora do pedido (data.purchase.order_date):
+// comprador do Reto anterior a 18/06/2026, quando a planilha começa.
+const WEB_MAPA_MANUAL={"1798082841000":"reto"};
+let _webMapa=null, _webMapaOk=()=>{}, _webMapaP=new Promise(ok=>{_webMapaOk=ok;});
+window.webinarioMapa=async force=>{ if(force) await loadData(true); return _webMapaP; };
+function atribuirWebinarioMapa(ascRows,retoFront,ceroFront){
+  const chaves=r=>{
+    const em=(r["Email"]||"").toLowerCase().trim(), ph=(r["Telefone"]||"").replace(/\D/g,"").slice(-10);
+    return [em&&"e:"+em, ph.length>=7&&"t:"+ph].filter(Boolean);
+  };
+  // chave → compras de front pagas
+  const idx=new Map();
+  const indexa=(rows,funil)=>{ for(const r of rows){
+    if(r["Status da compra"]!=="Paga"||!r["Data da compra"]) continue;
+    const c={funil,d:r["Data da compra"],t:Number(r._orderDate)||0,r};
+    for(const k of chaves(r)){ if(!idx.has(k)) idx.set(k,[]); idx.get(k).push(c); }
+  }};
+  indexa(retoFront,"reto"); indexa(ceroFront,"cero");
+  const antes=(a,b)=>a.d!==b.d?(a.d<b.d?-1:1):(a.t&&b.t?a.t-b.t:0);
+  const rows=ascRows.filter(r=>WEB_MAPA_OFFERS.has(r.offerCode)).map(r=>{
+    // Junta as compras achadas por e-mail ou telefone e, com as chaves delas,
+    // as demais compras da mesma pessoa feitas com outro contato.
+    const compras=new Set(), vistas=new Set(), fila=chaves(r);
+    while(fila.length){
+      const k=fila.pop(); if(vistas.has(k)) continue; vistas.add(k);
+      for(const c of (idx.get(k)||[])) if(!compras.has(c)){ compras.add(c); fila.push(...chaves(c.r)); }
+    }
+    const antesDoWeb=[...compras].filter(c=>c.d<=r["Data da compra"]).sort(antes);
+    const manual=WEB_MAPA_MANUAL[r._orderDate];
+    const funil=manual||antesDoWeb[0]?.funil||"";
+    const compra=antesDoWeb.find(c=>c.funil===funil);
+    // Contato da compra de front, para temperatura, campanha e vídeo casarem
+    return {...r,...(compra?{"Email":compra.r["Email"],"Telefone":compra.r["Telefone"]}:{}),_webAtrib:funil};
+  });
+  const novas={};
+  for(const r of ascRows) if(r["Status da compra"]==="Paga"&&r.offerCode&&!MAPA_ASC_CONHECIDAS.has(r.offerCode)) novas[r.offerCode]=(novas[r.offerCode]||0)+1;
+  return {rows,novas};
+}
+// Quadro de conferência (página Funil do Reto e do Cero): Reto + Cero + sem origem = total
+window.quadroWebinarioMapa=(start,end)=>{
+  const caixa=corpo=>`<div style="background:var(--card);border:1px solid var(--border);border-radius:14px;padding:20px;margin-bottom:20px"><div class="section-lbl">Webinário do Mapa · conferência</div>${corpo}</div>`;
+  if(!_webMapa) return "";
+  if(_webMapa.erro) return caixa(`<p style="color:var(--amber);font-size:12px">⚠️ ${_webMapa.erro}</p>`);
+  const pagas=_webMapa.rows.filter(r=>r["Status da compra"]==="Paga"&&(!start||r["Data da compra"]>=start)&&(!end||r["Data da compra"]<=end));
+  const soma=l=>l.reduce((t,r)=>t+(parseFloat(r["Valor do produto"])||0),0);
+  const linha=(nome,l,total)=>`<tr style="border-top:1px solid var(--border);font-weight:${total?700:400}">
+    <td style="padding:8px 10px;color:var(--text)">${nome}</td>
+    <td style="padding:8px 10px;text-align:right;color:var(--text);font-family:'JetBrains Mono',monospace">${l.length}</td>
+    <td style="padding:8px 10px;text-align:right;color:var(--text);font-family:'JetBrains Mono',monospace">${fBRL(soma(l))}</td></tr>`;
+  const de=f=>pagas.filter(r=>r._webAtrib===f);
+  const novas=Object.entries(_webMapa.novas).map(([o,n])=>`${String(o).replace(/[^\w-]/g,"")} (${n})`).join(", ");
+  return caixa(`<table style="width:100%;border-collapse:collapse;font-size:12px">
+    <thead><tr style="color:var(--hint);font-size:10px;text-transform:uppercase;letter-spacing:.08em">
+      <th style="text-align:left;padding:7px 10px">Funil da primeira compra</th><th style="text-align:right;padding:7px 10px">Vendas</th><th style="text-align:right;padding:7px 10px">Faturamento</th></tr></thead>
+    <tbody>${linha("Reto",de("reto"))}${linha("Cero",de("cero"))}${linha("Sem origem",de(""))}${linha("Total do webinário",pagas,true)}</tbody></table>
+    <p style="font-size:10px;color:var(--hint);margin-top:10px">Oferta ${[...WEB_MAPA_OFFERS].join(", ")}, no período escolhido e em todas as temperaturas. Cada venda conta uma única vez.</p>
+    ${novas?`<p style="font-size:12px;color:var(--amber);margin-top:8px">⚠️ Oferta do Mapa sem cadastro: ${novas}. Essas vendas ainda não entram em nenhum funil.</p>`:""}`);
+};
+
 async function loadData(force=false){
   S.loading=true; S.error=null; render();
 
   // Tenta buscar do Google Sheets; cada aba falha de forma independente
   const _empty={values:[]};
   const _fetchSafe=(tab,col,ps,sid)=>fetchSheetPaged(tab,col,ps,sid||SHEET_ID).catch(e=>{console.warn(`[sheets] Aba "${tab}" indisponível:`,e.message);return _empty;});
-  let mj, retoJ, ceroJ, mapaJ, mapaAscJ, segJ, aquecSegJ, whopRetoJ, whopCeroJ, whopAutoJ, kitHotJ, vturbJ, vturbVidJ, whopBrJ;
-  [mj, retoJ, ceroJ, mapaJ, mapaAscJ, segJ, aquecSegJ, whopRetoJ, whopCeroJ, whopAutoJ, kitHotJ, vturbJ, vturbVidJ, whopBrJ] = await Promise.all([
+  let ceroVslJ, mj, retoJ, ceroJ, mapaJ, mapaAscJ, segJ, aquecSegJ, whopRetoJ, whopCeroJ, whopAutoJ, kitHotJ, vturbJ, vturbVidJ, whopBrJ;
+  [ceroVslJ, mj, retoJ, ceroJ, mapaJ, mapaAscJ, segJ, aquecSegJ, whopRetoJ, whopCeroJ, whopAutoJ, kitHotJ, vturbJ, vturbVidJ, whopBrJ] = await Promise.all([
+    _fetchSafe(SHEET_CERO_VSL_WEB,"Z",5000),
     _fetchSafe(SHEET_META,"V",5000),
     _fetchSafe(SHEET_RETO,"Z",5000),
     _fetchSafe(SHEET_CERO,"Z",5000),
@@ -19396,6 +19470,20 @@ async function loadData(force=false){
       ...mapaAscRows.filter(r=>WEBINARIO_OFFERS.has(r.offerCode)),
       ...allMapaRows.filter(r=>WEBINARIO_OFFERS.has(r.offerCode)),
     ];
+    // Webinário do Mapa (q78ybd8x): só entram no Reto as vendas de quem comprou o Reto primeiro
+    {
+      const faltam=[[SHEET_MAPA_ASC_RETO,mapaAscJ],[SHEET_RETO,retoJ],[SHEET_CERO,ceroJ],[SHEET_CERO_VSL_WEB,ceroVslJ]].filter(([,j])=>j.values.length<2).map(([t])=>t);
+      if(faltam.length) _webMapa={erro:`Não consegui ler: ${faltam.join(", ")}. O webinário não foi contado; clique em Atualizar.`};
+      else{
+        const ceroFront=[
+          ...parseHotmartRows(ceroJ).filter(r=>r.offerCode==="3c55807d"),
+          ...parseHotmartRows(ceroVslJ).filter(r=>!r.offerCode||CERO_FRONT_VSL.has(r.offerCode.toLowerCase())),
+        ];
+        _webMapa=atribuirWebinarioMapa(mapaAscRows,retoRows,ceroFront);
+        webinarioRows.push(..._webMapa.rows.filter(r=>r._webAtrib==="reto"));
+      }
+      _webMapaOk(_webMapa); _webMapaP=Promise.resolve(_webMapa);
+    }
 
     // ── Funil: Reto + Kit Orden 365 + Cero + Mapa Ascensión + Cero Downsell + Mapa + Webinário ──
     const retoFunil=retoRows.map(r=>({...r,"Nome do produto":"Finanzas - Reto 14 Dias"}));
@@ -19850,6 +19938,8 @@ async function loadData(force=false){
     S.error="Erro ao processar dados: "+e.message;
     S.firstLoad=false;
     console.error("processing error:",e);
+    _webMapa=_webMapa||{erro:"Erro ao processar os dados do webinário."};
+    _webMapaOk(_webMapa);   // não deixa o Cero esperando
   }
   render();
 }
@@ -21966,7 +22056,7 @@ function buildFunilData(rows, start, end, funil){
     const status = normalizeStatus((r["Status da compra"]||"").trim());
     const valor  = (parseFloat(r["Valor do produto"])||0);
     const taxa   = parseBRLAbs(r["Taxa da plataforma"]);
-    buyer.products.push({id:prodId, date:d, status, valor, taxa});
+    buyer.products.push({id:prodId, date:d, status, valor, taxa, web:!!r._webAtrib});
   }
 
   // Conta: só conta produtos comprados APÓS a primeira compra do manual (status Paga)
@@ -22054,7 +22144,7 @@ function buildFunilData(rows, start, end, funil){
     if(!mainPurchases.length) continue;
     const mainDate = mainPurchases[0].date;
     const others = paid.filter(p=>{
-      if(OB_FAT_IDS.has(p.id)) return false; // OBs já contados acima
+      if(OB_FAT_IDS.has(p.id)||p.web) return false; // OBs já contados acima; webinário atribuído é contado à parte
       // Tolerância de 1 dia: order bumps são simultâneos mas Hotmart pode gravar
       // o upsell como data local do comprador (ex: México GMT-6) e o principal como UTC,
       // resultando em 1 dia de diferença aparente.
@@ -22068,6 +22158,14 @@ function buildFunilData(rows, start, end, funil){
       fat[p.id]=(fat[p.id]||0)+p.valor;
       taxa[p.id]=(taxa[p.id]||0)+(p.taxa||0);
     }
+  }
+  // Webinário do Mapa: a venda já chega atribuída a este funil pela primeira
+  // compra da pessoa, então conta direto (uma vez), sem novo cruzamento.
+  for(const r of filtered){
+    if(!r._webAtrib||normalizeStatus((r["Status da compra"]||"").trim())!=="Paga") continue;
+    const pid=classifyProduct(r["Nome do produto"],f); if(!pid) continue;
+    counts[pid]=(counts[pid]||0)+1;
+    fat[pid]=(fat[pid]||0)+(parseFloat(r["Valor do produto"])||0);
   }
 
   const manualCount = counts[primaryId] || 1;
@@ -22434,7 +22532,7 @@ function renderFunil(){
       if(pid!==primaryId){
         const em=(r["Email"]||"").toLowerCase().trim();
         const tel=(r["Telefone"]||"").replace(/\D/g,"");
-        const ok=(em&&validBuyerKeys.has("e:"+em))||(tel&&validBuyerKeys.has("t:"+tel));
+        const ok=r._webAtrib||(em&&validBuyerKeys.has("e:"+em))||(tel&&validBuyerKeys.has("t:"+tel));
         if(!ok) continue;
       }
       if(!meses[mes]){meses[mes]={fat:0};steps.forEach(s=>{meses[mes][s.id]=0;});}
@@ -22671,6 +22769,7 @@ function renderFunil(){
       </div>
     </div>
 
+    ${isFeoFunil?"":window.quadroWebinarioMapa(S.startDate||"",S.endDate||"")}
     <div style="background:var(--card);border:1px solid var(--border);border-radius:14px;padding:20px;margin-bottom:20px">
       <div style="display:flex;gap:6px;margin-bottom:16px;border-bottom:1px solid var(--border);padding-bottom:12px">
         ${tabs.map(t=>`<button onclick="setAnaTab('${t.k}')" style="font-size:11px;font-weight:600;padding:5px 13px;border-radius:8px;border:1px solid ${S.aTab===t.k?"rgba(96,165,250,.4)":"var(--border)"};background:${S.aTab===t.k?"rgba(59,130,246,.16)":"transparent"};color:${S.aTab===t.k?"#93c5fd":"var(--muted)"};cursor:pointer;font-family:'DM Sans',sans-serif;transition:all .15s">${t.l}</button>`).join("")}
