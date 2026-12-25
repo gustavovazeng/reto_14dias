@@ -7716,11 +7716,13 @@ async function loadData(force=false){
     console.log("[vturb]",S.vturbRows.length,"linhas dia×vídeo |",Object.keys(S.vturbVids).length,"vídeos");
   }catch(ev){ console.warn("[vturb] falhou:",ev.message); S.vturbRows=[]; S.vturbVids={}; }
   console.log("[sheets] Meta:",mj.values.length-1,"linhas |",_salesTabs.map(t=>`${t}: ${salesByTab[t].values.length-1}`).join(" | "));
-  // Webinário do Mapa: atribuição feita na raiz (fora dela, fica sem webinário)
-  let _webCero=[];
+  // Vêm prontos da raiz (fora dela, ficam vazios): o webinário do Mapa já
+  // atribuído e as vendas do Cero pagas na Whop.
+  let _webCero=[], _whopCero=[];
   if(window.webinarioMapa){
     const _w=await window.webinarioMapa(force);
     if(_w&&!_w.erro) _webCero=_w.rows.filter(r=>r._webAtrib==="cero");
+    _whopCero=(_w&&_w.ceroWhop)||[];
   }
   S.loading=false; S.error=null;
 
@@ -7874,7 +7876,10 @@ async function loadData(force=false){
     const _okVsl=new Set(OFERTAS_CERO_VSL);
     if(!_parsedTabs[SHEET_CERO_VSL]) _parsedTabs[SHEET_CERO_VSL]=parseHotmartRows(salesByTab[SHEET_CERO_VSL]||{values:[]});
     const _vslRows=_parsedTabs[SHEET_CERO_VSL].filter(r=>!r.offerCode||_okVsl.has(r.offerCode.toLowerCase()));
-    const retoRows=[...rowsOf(FUNIL_PRODUTOS[0]),..._vslRows];
+    // Whop: compras do front recusadas na Hotmart e pagas lá. Chegam sem UTM,
+    // então entram nos totais e no funil, mas em nenhuma campanha ou anúncio.
+    const retoRows=[...rowsOf(FUNIL_PRODUTOS[0]),..._vslRows,..._whopCero];
+    S.whopCero=_whopCero;
     const vD={}, vByAd={}, vByAdDate={};
     for(const r of retoRows){
       if(r["Status da compra"]!=="Paga") continue;
@@ -8605,6 +8610,9 @@ function renderPrincipal(){
   const cpvSub=_feoCpvM!==null?("meta "+fBRL(_feoCpvM)):isFeo?"":(`meta ${fBRL(META_CPV)}`);
 
   // Funil KPIs para aba principal
+  // Quantas vendas do período vieram da Whop (sem UTM, só aparecem em "todos")
+  const _nWhop=S.retoTempFilter==="todos"?(S.whopCero||[]).filter(r=>r["Data da compra"]>=S.startDate&&r["Data da compra"]<=S.endDate).length:0;
+  const _whopSub=_nWhop?` · ${_nWhop} pela Whop, sem campanha`:"";
   const _funilRowsP=isFeo?getFeoFunilRows():(S.retoTempFilter==="todos"?D().funilRows:(S.funilRowsByTemp[S.retoTempFilter]||[]));
   let _fdP=null;
   try{ _fdP=buildFunilData(_funilRowsP||[],S.startDate||"",S.endDate||"",isFeo?"feo":"reto"); } catch(e){ _fdP=null; }
@@ -8627,7 +8635,7 @@ function renderPrincipal(){
     <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:13px;margin-bottom:16px">
       ${kpiCard("Investimento",fBRL(tot.spend),`${tot.vendas} vendas · ${daily.length} dias`,"var(--text-strong)")}
       ${kpiCard("ROAS do front",tot.roas.toFixed(2)+"x",roasSub,roasC,false,isFeo?null:tot.roas,!isFeo)}
-      ${kpiCard("Faturamento",fBRL(tot.faturamento),FUNIL_PRODUTOS[0].label,"var(--text-strong)")}
+      ${kpiCard("Faturamento",fBRL(tot.faturamento),FUNIL_PRODUTOS[0].label+_whopSub,"var(--text-strong)")}
       ${kpiCard("Custo por Venda",fBRL(tot.cpv),cpvSub,cpvC,false,(!isFeo||_feoCpvM!==null)?tot.cpv:null,false)}
     </div>
     <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:13px;margin-bottom:16px">
@@ -19129,6 +19137,54 @@ async function fetchSheetPaged(tab, lastCol="L", pageSize=5000, sheetId=SHEET_ID
   return {values:allValues};
 }
 
+// ── Cero vendido na Whop ────────────────────────────────────────────────────
+// Compras do front do Cero pagas na Whop em MXN (quase sempre depois de o
+// pagamento ser recusado na Hotmart). O mesmo webhook grava nas duas planilhas:
+// lê as duas e junta pelo ID do pagamento. Venda em dólar fica de fora: é o
+// upsell antigo do Reto (US$ 37/67).
+function parseWhopCeroFrontRows(sheets){
+  const rows=[], vistos=new Set();
+  for(const sheetJ of sheets){
+    let hdr=null;
+    for(const row of (sheetJ.values||[])){
+      if(!row||!row.length) continue;
+      if(row[0]==="type"){ hdr=row.map(h=>String(h||"").trim()); continue; }   // o cabeçalho muda no meio da aba
+      if(!hdr||row[0]!=="payment.succeeded") continue;
+      const o={}; hdr.forEach((k,i)=>{ if(k&&!(k in o)) o[k]=String(row[i]==null?"":row[i]).trim(); });
+      if(o["data.product.id"]!=="prod_WbAS7RZfcJeZD"&&!/^cero a inversor$/i.test(o["data.product.title"]||"")) continue;
+      if((o["data.currency"]||"").toLowerCase()!=="mxn") continue;
+      const id=o["data.id"]||""; if(!id||vistos.has(id)) continue;
+      const ms=new Date(o["data.paid_at"]||"").getTime(); if(!ms||isNaN(ms)) continue;
+      vistos.add(id);
+      const d=new Date(ms-6*60*60*1000).toISOString().split("T")[0];
+      rows.push({
+        "Email":(o["data.user.email"]||"").toLowerCase(),"CPF Comprador":"",
+        "Telefone":(o["data.metadata.phone"]||"").replace(/\D/g,""),"Nome":"",
+        "Status da compra":"Paga","Data da compra":d,"Nome do produto":"Cero a Inversor",
+        "Valor do produto":((parseFloat((o["data.total"]||"0").replace(",","."))||0)/mxnRate(d)).toFixed(2),
+        "Taxa da plataforma":"0","Ad Id":"",
+        _src:"whop-cero-front",platform:"",placement:"",_orderDate:id,offerCode:"",_vsl:null,
+      });
+    }
+  }
+  return rows;
+}
+// A mesma pessoa com compra do Cero já contada em até 7 dias não conta de novo.
+function semRepetirCero(whopRows,hotmartRows){
+  const chaves=r=>{
+    const em=(r["Email"]||"").toLowerCase().trim(), ph=(r["Telefone"]||"").replace(/\D/g,"").slice(-10);
+    return [em&&"e:"+em, ph.length>=7&&"t:"+ph].filter(Boolean);
+  };
+  const datas=new Map();
+  const guarda=r=>{ for(const k of chaves(r)){ if(!datas.has(k)) datas.set(k,[]); datas.get(k).push(r["Data da compra"]); } };
+  hotmartRows.filter(r=>r["Status da compra"]==="Paga").forEach(guarda);
+  return whopRows.filter(r=>{
+    const de=subDays(r["Data da compra"],7), ate=addDays(r["Data da compra"],7);
+    if(chaves(r).some(k=>(datas.get(k)||[]).some(d=>d>=de&&d<=ate))) return false;
+    guarda(r); return true;
+  });
+}
+
 // ── Webinário do Mapa (oferta q78ybd8x) ─────────────────────────────────────
 // O webinário recebe compradores do Reto E do Cero. Cada venda conta UMA vez,
 // no funil da PRIMEIRA compra de front da pessoa ("first click") dentro dos 30
@@ -19189,7 +19245,8 @@ window.quadroWebinarioMapa=(start,end)=>{
     <td style="padding:8px 10px;text-align:right;color:var(--text);font-family:'JetBrains Mono',monospace">${fBRL(soma(l))}</td></tr>`;
   const de=f=>pagas.filter(r=>r._webAtrib===f);
   const novas=Object.entries(_webMapa.novas).map(([o,n])=>`${String(o).replace(/[^\w-]/g,"")} (${n})`).join(", ");
-  return caixa(`<table style="width:100%;border-collapse:collapse;font-size:12px">
+  const semWhop=_webMapa.whopFora?`<p style="font-size:12px;color:var(--amber);margin-bottom:8px">⚠️ Não consegui ler as abas da Whop. As vendas do Cero feitas lá não foram contadas; clique em Atualizar.</p>`:"";
+  return caixa(semWhop+`<table style="width:100%;border-collapse:collapse;font-size:12px">
     <thead><tr style="color:var(--hint);font-size:10px;text-transform:uppercase;letter-spacing:.08em">
       <th style="text-align:left;padding:7px 10px">Funil da primeira compra</th><th style="text-align:right;padding:7px 10px">Vendas</th><th style="text-align:right;padding:7px 10px">Faturamento</th></tr></thead>
     <tbody>${linha("Reto",de("reto"))}${linha("Cero",de("cero"))}${linha("Total do webinário",pagas,true)}</tbody></table>
@@ -19478,7 +19535,8 @@ async function loadData(force=false){
           ...parseHotmartRows(ceroJ).filter(r=>r.offerCode==="3c55807d"),
           ...parseHotmartRows(ceroVslJ).filter(r=>!r.offerCode||CERO_FRONT_VSL.has(r.offerCode.toLowerCase())),
         ];
-        _webMapa=atribuirWebinarioMapa(mapaAscRows,retoRows,ceroFront);
+        const ceroWhop=semRepetirCero(parseWhopCeroFrontRows([whopAutoJ,whopBrJ]),ceroFront);
+        _webMapa={...atribuirWebinarioMapa(mapaAscRows,retoRows,[...ceroFront,...ceroWhop]),ceroWhop,whopFora:whopAutoJ.values.length<2&&whopBrJ.values.length<2};
         webinarioRows.push(..._webMapa.rows.filter(r=>r._webAtrib==="reto"));
       }
       _webMapaOk(_webMapa); _webMapaP=Promise.resolve(_webMapa);
