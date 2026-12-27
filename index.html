@@ -7812,8 +7812,9 @@ async function loadData(force=false){
         mByCountry[country].ic          += icV;
         mByCountry[country].adIds.add(adId);
         if(pubPlatform){
-          if(!mByPlatform[pubPlatform])mByPlatform[pubPlatform]={platform:pubPlatform,spend:0,clicks:0,impressions:0};
+          if(!mByPlatform[pubPlatform])mByPlatform[pubPlatform]={platform:pubPlatform,spend:0,clicks:0,impressions:0,byDate:{}};
           mByPlatform[pubPlatform].spend      +=spendV;
+          mByPlatform[pubPlatform].byDate[d]=(mByPlatform[pubPlatform].byDate[d]||0)+spendV;
           mByPlatform[pubPlatform].clicks     +=clicksV;
           mByPlatform[pubPlatform].impressions+=impressV;
         }
@@ -7913,6 +7914,8 @@ async function loadData(force=false){
       }
     }
     S.vendasByPlatform=vByPlatform; S.vendasByPlacement=vByPlacement;
+    S.vendasPlatRows=retoRows.filter(r=>r["Status da compra"]==="Paga"&&r["Data da compra"]&&(r.platform||r.placement))
+      .map(r=>({d:r["Data da compra"],plat:r.platform||"",plac:r.placement||"",valor:parseFloat(r["Valor do produto"])||0}));
     S.vendas=vD; S.vendasByAd=vByAd; S.vendasByAdDate=vByAdDate;
     // Build vendasByTemp: attribute each sale to its campaign temperature via adId→mByAdId
     const vByTemp={frio:{},morno:{},quente:{}};
@@ -8634,13 +8637,13 @@ function renderPrincipal(){
     ${retoTempFilterBar()}
     <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:13px;margin-bottom:16px">
       ${kpiCard("Investimento",fBRL(tot.spend),`${tot.vendas} vendas · ${daily.length} dias`,"var(--text-strong)")}
-      ${kpiCard("ROAS do front",tot.roas.toFixed(2)+"x",roasSub,roasC,false,isFeo?null:tot.roas,!isFeo)}
+      ${kpiCard("ROAS do front",tot.roas.toFixed(2)+"x",roasSub,roasC,false,isFeo?null:META_ROAS,!isFeo)}
       ${kpiCard("Faturamento",fBRL(tot.faturamento),FUNIL_PRODUTOS[0].label+_whopSub,"var(--text-strong)")}
-      ${kpiCard("Custo por Venda",fBRL(tot.cpv),cpvSub,cpvC,false,(!isFeo||_feoCpvM!==null)?tot.cpv:null,false)}
+      ${kpiCard("Custo por Venda",fBRL(tot.cpv),cpvSub,cpvC,false,isFeo?(_feoCpvM!==null?tot.cpv:null):META_CPV,false)}
     </div>
     <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:13px;margin-bottom:16px">
       ${kpiCard("Faturamento do funil",fBRL(pfat),FUNIL_ATIVO.map(p=>p.label).join(" + "),"var(--text-strong)")}
-      ${kpiCard("ROAS do funil",proas.toFixed(2)+"x","meta "+META_ROAS.toFixed(2)+"x",proasC,false,isFeo?null:proas,isFeo?null:true)}
+      ${kpiCard("ROAS do funil",proas.toFixed(2)+"x","meta "+META_ROAS.toFixed(2)+"x",proasC,false,isFeo?null:META_ROAS,isFeo?null:true)}
       ${kpiCard("Lucro bruto do funil",fBRL(plucro),"fat. – invest. – taxas",plucroC)}
     </div>
     <div class="cc" style="margin-bottom:12px;position:relative">
@@ -8698,6 +8701,27 @@ function renderPrincipal(){
 }
 
 // ── Render Tráfego ─────────────────────────────────────────────────────────
+// Gasto e vendas por plataforma/formato DENTRO do período escolhido. Os dois lados
+// são recortados aqui, a cada render, para trocar de data sem recarregar a planilha.
+function plataformaNoPeriodo(){
+  const ini=S.startDate||"", fim=S.endDate||"9999-12-31";
+  const mp={}, vp={}, vpl={};
+  for(const [p,m] of Object.entries(S.metaByPlatform||{})){
+    for(const [d,sp] of Object.entries(m.byDate||{})){
+      if(d<ini||d>fim) continue;
+      if(!mp[p]) mp[p]={spend:0};
+      mp[p].spend+=sp;
+    }
+  }
+  const soma=(o,k,v)=>{ if(!o[k]) o[k]={qtd:0,valor:0}; o[k].qtd+=1; o[k].valor+=v; };
+  for(const r of (S.vendasPlatRows||[])){
+    if(r.d<ini||r.d>fim) continue;
+    if(r.plat) soma(vp,r.plat,r.valor);
+    if(r.plac&&!r.plac.includes("{{"+"}")&&r.plac!=="Others"&&r.plac!=="unknown") soma(vpl,r.plac,r.valor);
+  }
+  return {mp,vp,vpl};
+}
+
 function renderTrafego(){
   const el=document.getElementById("page-trafego");if(!el)return;
   const isFeo=S.currentFunil==="feo";
@@ -8752,14 +8776,15 @@ function renderTrafego(){
       onclick="CERO.toggleOverlay('${key}','${which}')">${label}</button>`;
   }
 
+  const _plat=plataformaNoPeriodo();
   // Gráficos em grade 2×3
   const CHART_CONFIGS=[
-    {key:"ctr",      lbl:"CTR",                    fmt:fPct, meta:isFeo?null:METAS_T.ctr.val,       metaLbl:isFeo?"":("Meta 2,5%")},
-    {key:"cpm",      lbl:"CPM",                    fmt:fBRL, meta:isFeo?null:METAS_T.cpm.val,       metaLbl:isFeo?"":("Meta $5,96")},
-    {key:"cpc",      lbl:"CPC",                    fmt:fBRL, meta:isFeo?null:METAS_T.cpc.val,       metaLbl:isFeo?"":("Meta $0,24")},
-    {key:"txPagChk", lbl:"Tx Pág → Checkout",      fmt:fPct, meta:isFeo?null:METAS_T.txPagChk.val, metaLbl:isFeo?"":("Meta 5,3%")},
-    {key:"txChkVnd", lbl:"Tx Checkout → Venda",    fmt:fPct, meta:isFeo?null:METAS_T.txChkVnd.val, metaLbl:isFeo?"":("Meta 18,3%")},
-    {key:"connect",  lbl:"Connect Rate",           fmt:fPct, meta:isFeo?null:METAS_T.connect.val,   metaLbl:isFeo?"":("Meta 70%")},
+    {key:"ctr",      lbl:"CTR",                    fmt:fPct, meta:isFeo?null:METAS_T.ctr.val,       metaLbl:isFeo?"":("Meta "+fPct(METAS_T.ctr.val))},
+    {key:"cpm",      lbl:"CPM",                    fmt:fBRL, meta:isFeo?null:METAS_T.cpm.val,       metaLbl:isFeo?"":("Meta "+fBRL(METAS_T.cpm.val))},
+    {key:"cpc",      lbl:"CPC",                    fmt:fBRL, meta:isFeo?null:METAS_T.cpc.val,       metaLbl:isFeo?"":("Meta "+fBRL(METAS_T.cpc.val))},
+    {key:"txPagChk", lbl:"Tx Pág → Checkout",      fmt:fPct, meta:isFeo?null:METAS_T.txPagChk.val, metaLbl:isFeo?"":("Meta "+fPct(METAS_T.txPagChk.val))},
+    {key:"txChkVnd", lbl:"Tx Checkout → Venda",    fmt:fPct, meta:isFeo?null:METAS_T.txChkVnd.val, metaLbl:isFeo?"":("Meta "+fPct(METAS_T.txChkVnd.val))},
+    {key:"connect",  lbl:"Connect Rate",           fmt:fPct, meta:isFeo?null:METAS_T.connect.val,   metaLbl:isFeo?"":("Meta "+fPct(METAS_T.connect.val))},
   ];
 
   function tChart(c){
@@ -8823,8 +8848,7 @@ function renderTrafego(){
           </thead>
           <tbody>
             ${(()=>{
-              const mp=S.metaByPlatform||{};
-              const vp=S.vendasByPlatform||{};
+              const {mp,vp}=_plat;
               const allPlatforms=[...new Set([...Object.keys(mp),...Object.keys(vp)])];
               const order=["instagram","facebook","audience_network","messenger","threads"];
               const sorted=[...order.filter(p=>allPlatforms.includes(p)),...allPlatforms.filter(p=>!order.includes(p))];
@@ -8842,7 +8866,7 @@ function renderTrafego(){
                   <td style="padding:8px 12px;text-align:right;font-family:'JetBrains Mono',monospace;color:var(--text-strong);font-weight:600">${v.qtd||"—"}</td>
                   <td style="padding:8px 12px;text-align:right;font-family:'JetBrains Mono',monospace;color:var(--text)">${cpv>0?fBRL(cpv):"—"}</td>
                   <td style="padding:8px 12px;text-align:right;font-family:'JetBrains Mono',monospace;color:var(--text)">${v.valor>0?fBRL(v.valor):"—"}</td>
-                  <td style="padding:8px 12px;text-align:right;font-family:'JetBrains Mono',monospace;color:${roas>=1?"#22c55e":roas>0?"#f59e0b":"var(--hint)"};font-weight:600">${roas>0?roas.toFixed(2)+"x":"—"}</td>
+                  <td style="padding:8px 12px;text-align:right;font-family:'JetBrains Mono',monospace;color:${roas>0?statusColor(roas,META_ROAS,true):"var(--hint)"};font-weight:600">${roas>0?roas.toFixed(2)+"x":"—"}</td>
                 </tr>`;
               }).join("");
             })()}
@@ -8861,9 +8885,7 @@ function renderTrafego(){
           </thead>
           <tbody>
             ${(()=>{
-              const vpl=S.vendasByPlacement||{};
-              const mp=S.metaByPlatform||{};
-              const vp=S.vendasByPlatform||{};
+              const {mp,vp,vpl}=_plat;
               const sorted=Object.entries(vpl).sort((a,b)=>b[1].qtd-a[1].qtd);
               const fmtLabel=pl=>{
                 const p=pl.toLowerCase();
@@ -8898,7 +8920,7 @@ function renderTrafego(){
                   <td style="padding:8px 12px;text-align:right;font-family:'JetBrains Mono',monospace;color:var(--text-strong);font-weight:600">${v.qtd}</td>
                   <td style="padding:8px 12px;text-align:right;font-family:'JetBrains Mono',monospace;color:var(--text)">${cpv>0?fBRL(cpv):"—"}</td>
                   <td style="padding:8px 12px;text-align:right;font-family:'JetBrains Mono',monospace;color:var(--text)">${fBRL(v.valor)}</td>
-                  <td style="padding:8px 12px;text-align:right;font-family:'JetBrains Mono',monospace;color:${roas>=1?"#22c55e":roas>0?"#f59e0b":"var(--hint)"};font-weight:600">${roas>0?roas.toFixed(2)+"x":"—"}</td>
+                  <td style="padding:8px 12px;text-align:right;font-family:'JetBrains Mono',monospace;color:${roas>0?statusColor(roas,META_ROAS,true):"var(--hint)"};font-weight:600">${roas>0?roas.toFixed(2)+"x":"—"}</td>
                 </tr>`;
               }).join("");
             })()}
@@ -10353,7 +10375,7 @@ function renderFunil(){
             const cpv=n0>0?invest/n0:0;
             const fat=d.fat||0;
             const roas=invest>0?fat/invest:0;
-            const roasC=roas>=META_ROAS?"var(--green)":roas>=(META_ROAS*0.85)?"var(--amber)":"var(--red)";
+            const roasC=roas>=META_ROAS?"var(--green)":roas>=(META_ROAS*0.9)?"var(--amber)":"var(--red)";
             return `<tr style="border-top:1px solid var(--border)">
               <td style="padding:8px 10px;color:var(--text-strong);font-weight:600;font-family:'JetBrains Mono',monospace;font-size:11px">${mo}/${y2}</td>
               <td style="padding:8px 10px;text-align:right;font-family:'JetBrains Mono',monospace;color:var(--text)">${invest>0?fBRL(invest):"—"}</td>
@@ -10602,10 +10624,8 @@ function renderResumo(){
   // Emoji de status
   function em(val, meta, higher){
     if(!meta||val===0) return "";
-    const ratio=higher ? val/meta : meta/val;
-    if(ratio>=1)   return "🟢";
-    if(ratio>=0.85) return "🟡";
-    return "🔴";
+    const c=statusColor(val,meta,higher);   // mesma régua dos cartões (amarelo = até 10% fora)
+    return c==="#34d399"?"🟢":c==="#fbbf24"?"🟡":"🔴";
   }
 
   // Formata data "dd/mm"
@@ -11146,6 +11166,7 @@ window.CERO = {
   parseWhopRows,
   periodBar,
   piS,
+  plataformaNoPeriodo,
   render,
   renderAnuncios,
   renderFunil,
@@ -19367,8 +19388,9 @@ async function loadData(force=false){
         mByCountry[country].ic          += icV;
         mByCountry[country].adIds.add(adId);
         if(pubPlatform){
-          if(!mByPlatform[pubPlatform])mByPlatform[pubPlatform]={platform:pubPlatform,spend:0,clicks:0,impressions:0};
+          if(!mByPlatform[pubPlatform])mByPlatform[pubPlatform]={platform:pubPlatform,spend:0,clicks:0,impressions:0,byDate:{}};
           mByPlatform[pubPlatform].spend      +=spendV;
+          mByPlatform[pubPlatform].byDate[d]=(mByPlatform[pubPlatform].byDate[d]||0)+spendV;
           mByPlatform[pubPlatform].clicks     +=clicksV;
           mByPlatform[pubPlatform].impressions+=impressV;
         }
@@ -19485,6 +19507,8 @@ async function loadData(force=false){
       }
     }
     S.vendasByPlatform=vByPlatform; S.vendasByPlacement=vByPlacement;
+    S.vendasPlatRows=retoRows.filter(r=>r["Status da compra"]==="Paga"&&r["Data da compra"]&&(r.platform||r.placement))
+      .map(r=>({d:r["Data da compra"],plat:r.platform||"",plac:r.placement||"",valor:parseFloat(r["Valor do produto"])||0}));
     // Upsell Cero: adiciona receita ao vD (boost ROAS) sem contar como venda nova
     for(const u of whopCeroRows){
       const d=u.date; if(!d) continue;
@@ -20797,13 +20821,13 @@ function renderPrincipal(){
     ${retoTempFilterBar()}
     <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:13px;margin-bottom:16px">
       ${kpiCard("Investimento",fBRL(tot.spend),`${tot.vendas} vendas · ${daily.length} dias`,"var(--text-strong)")}
-      ${kpiCard("ROAS do front",tot.roas.toFixed(2)+"x",roasSub,roasC,false,isFeo?null:tot.roas,!isFeo)}
+      ${kpiCard("ROAS do front",tot.roas.toFixed(2)+"x",roasSub,roasC,false,isFeo?null:META_ROAS,!isFeo)}
       ${kpiCard("Faturamento",fBRL(tot.faturamento),funilTitle,"var(--text-strong)")}
-      ${kpiCard("Custo por Venda",fBRL(tot.cpv),cpvSub,cpvC,false,(!isFeo||_feoCpvM!==null)?tot.cpv:null,false)}
+      ${kpiCard("Custo por Venda",fBRL(tot.cpv),cpvSub,cpvC,false,isFeo?(_feoCpvM!==null?tot.cpv:null):META_CPV,false)}
     </div>
     <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:13px;margin-bottom:16px">
       ${kpiCard("Faturamento do funil",fBRL(pfat),"Reto + Cero + Mapa","var(--text-strong)")}
-      ${kpiCard("ROAS do funil",proas.toFixed(2)+"x","meta "+META_ROAS.toFixed(2)+"x",proasC,false,isFeo?null:proas,isFeo?null:true)}
+      ${kpiCard("ROAS do funil",proas.toFixed(2)+"x","meta "+META_ROAS.toFixed(2)+"x",proasC,false,isFeo?null:META_ROAS,isFeo?null:true)}
       ${kpiCard("Lucro bruto do funil",fBRL(plucro),"fat. – invest. – taxas",plucroC)}
     </div>
     <div class="cc" style="margin-bottom:12px;position:relative">
@@ -20861,6 +20885,27 @@ function renderPrincipal(){
 }
 
 // ── Render Tráfego ─────────────────────────────────────────────────────────
+// Gasto e vendas por plataforma/formato DENTRO do período escolhido. Os dois lados
+// são recortados aqui, a cada render, para trocar de data sem recarregar a planilha.
+function plataformaNoPeriodo(){
+  const ini=S.startDate||"", fim=S.endDate||"9999-12-31";
+  const mp={}, vp={}, vpl={};
+  for(const [p,m] of Object.entries(S.metaByPlatform||{})){
+    for(const [d,sp] of Object.entries(m.byDate||{})){
+      if(d<ini||d>fim) continue;
+      if(!mp[p]) mp[p]={spend:0};
+      mp[p].spend+=sp;
+    }
+  }
+  const soma=(o,k,v)=>{ if(!o[k]) o[k]={qtd:0,valor:0}; o[k].qtd+=1; o[k].valor+=v; };
+  for(const r of (S.vendasPlatRows||[])){
+    if(r.d<ini||r.d>fim) continue;
+    if(r.plat) soma(vp,r.plat,r.valor);
+    if(r.plac&&!r.plac.includes("{{"+"}")&&r.plac!=="Others"&&r.plac!=="unknown") soma(vpl,r.plac,r.valor);
+  }
+  return {mp,vp,vpl};
+}
+
 function renderTrafego(){
   const el=document.getElementById("page-trafego");if(!el)return;
   const isFeo=S.currentFunil==="feo";
@@ -20915,14 +20960,16 @@ function renderTrafego(){
       onclick="toggleOverlay('${key}','${which}')">${label}</button>`;
   }
 
+  // FEO segue como estava (decisão de 25/12): gasto de todo o histórico
+  const _plat=isFeo?{mp:S.metaByPlatform||{},vp:S.vendasByPlatform||{},vpl:S.vendasByPlacement||{}}:plataformaNoPeriodo();
   // Gráficos em grade 2×3
   const CHART_CONFIGS=[
-    {key:"ctr",      lbl:"CTR",                    fmt:fPct, meta:isFeo?null:METAS_T.ctr.val,       metaLbl:isFeo?"":("Meta 2,5%")},
-    {key:"cpm",      lbl:"CPM",                    fmt:fBRL, meta:isFeo?null:METAS_T.cpm.val,       metaLbl:isFeo?"":("Meta $5,96")},
-    {key:"cpc",      lbl:"CPC",                    fmt:fBRL, meta:isFeo?null:METAS_T.cpc.val,       metaLbl:isFeo?"":("Meta $0,24")},
-    {key:"txPagChk", lbl:"Tx Pág → Checkout",      fmt:fPct, meta:isFeo?null:METAS_T.txPagChk.val, metaLbl:isFeo?"":("Meta 5,3%")},
-    {key:"txChkVnd", lbl:"Tx Checkout → Venda",    fmt:fPct, meta:isFeo?null:METAS_T.txChkVnd.val, metaLbl:isFeo?"":("Meta 18,3%")},
-    {key:"connect",  lbl:"Connect Rate",           fmt:fPct, meta:isFeo?null:METAS_T.connect.val,   metaLbl:isFeo?"":("Meta 70%")},
+    {key:"ctr",      lbl:"CTR",                    fmt:fPct, meta:isFeo?null:METAS_T.ctr.val,       metaLbl:isFeo?"":("Meta "+fPct(METAS_T.ctr.val))},
+    {key:"cpm",      lbl:"CPM",                    fmt:fBRL, meta:isFeo?null:METAS_T.cpm.val,       metaLbl:isFeo?"":("Meta "+fBRL(METAS_T.cpm.val))},
+    {key:"cpc",      lbl:"CPC",                    fmt:fBRL, meta:isFeo?null:METAS_T.cpc.val,       metaLbl:isFeo?"":("Meta "+fBRL(METAS_T.cpc.val))},
+    {key:"txPagChk", lbl:"Tx Pág → Checkout",      fmt:fPct, meta:isFeo?null:METAS_T.txPagChk.val, metaLbl:isFeo?"":("Meta "+fPct(METAS_T.txPagChk.val))},
+    {key:"txChkVnd", lbl:"Tx Checkout → Venda",    fmt:fPct, meta:isFeo?null:METAS_T.txChkVnd.val, metaLbl:isFeo?"":("Meta "+fPct(METAS_T.txChkVnd.val))},
+    {key:"connect",  lbl:"Connect Rate",           fmt:fPct, meta:isFeo?null:METAS_T.connect.val,   metaLbl:isFeo?"":("Meta "+fPct(METAS_T.connect.val))},
   ];
 
   function tChart(c){
@@ -20986,8 +21033,7 @@ function renderTrafego(){
           </thead>
           <tbody>
             ${(()=>{
-              const mp=S.metaByPlatform||{};
-              const vp=S.vendasByPlatform||{};
+              const {mp,vp}=_plat;
               const allPlatforms=[...new Set([...Object.keys(mp),...Object.keys(vp)])];
               const order=["instagram","facebook","audience_network","messenger","threads"];
               const sorted=[...order.filter(p=>allPlatforms.includes(p)),...allPlatforms.filter(p=>!order.includes(p))];
@@ -21005,7 +21051,7 @@ function renderTrafego(){
                   <td style="padding:8px 12px;text-align:right;font-family:'JetBrains Mono',monospace;color:var(--text-strong);font-weight:600">${v.qtd||"—"}</td>
                   <td style="padding:8px 12px;text-align:right;font-family:'JetBrains Mono',monospace;color:var(--text)">${cpv>0?fBRL(cpv):"—"}</td>
                   <td style="padding:8px 12px;text-align:right;font-family:'JetBrains Mono',monospace;color:var(--text)">${v.valor>0?fBRL(v.valor):"—"}</td>
-                  <td style="padding:8px 12px;text-align:right;font-family:'JetBrains Mono',monospace;color:${roas>=1?"#22c55e":roas>0?"#f59e0b":"var(--hint)"};font-weight:600">${roas>0?roas.toFixed(2)+"x":"—"}</td>
+                  <td style="padding:8px 12px;text-align:right;font-family:'JetBrains Mono',monospace;color:${roas<=0?"var(--hint)":isFeo?(roas>=1?"#22c55e":"#f59e0b"):statusColor(roas,META_ROAS,true)};font-weight:600">${roas>0?roas.toFixed(2)+"x":"—"}</td>
                 </tr>`;
               }).join("");
             })()}
@@ -21024,9 +21070,7 @@ function renderTrafego(){
           </thead>
           <tbody>
             ${(()=>{
-              const vpl=S.vendasByPlacement||{};
-              const mp=S.metaByPlatform||{};
-              const vp=S.vendasByPlatform||{};
+              const {mp,vp,vpl}=_plat;
               const sorted=Object.entries(vpl).sort((a,b)=>b[1].qtd-a[1].qtd);
               const fmtLabel=pl=>{
                 const p=pl.toLowerCase();
@@ -21061,7 +21105,7 @@ function renderTrafego(){
                   <td style="padding:8px 12px;text-align:right;font-family:'JetBrains Mono',monospace;color:var(--text-strong);font-weight:600">${v.qtd}</td>
                   <td style="padding:8px 12px;text-align:right;font-family:'JetBrains Mono',monospace;color:var(--text)">${cpv>0?fBRL(cpv):"—"}</td>
                   <td style="padding:8px 12px;text-align:right;font-family:'JetBrains Mono',monospace;color:var(--text)">${fBRL(v.valor)}</td>
-                  <td style="padding:8px 12px;text-align:right;font-family:'JetBrains Mono',monospace;color:${roas>=1?"#22c55e":roas>0?"#f59e0b":"var(--hint)"};font-weight:600">${roas>0?roas.toFixed(2)+"x":"—"}</td>
+                  <td style="padding:8px 12px;text-align:right;font-family:'JetBrains Mono',monospace;color:${roas<=0?"var(--hint)":isFeo?(roas>=1?"#22c55e":"#f59e0b"):statusColor(roas,META_ROAS,true)};font-weight:600">${roas>0?roas.toFixed(2)+"x":"—"}</td>
                 </tr>`;
               }).join("");
             })()}
@@ -22400,13 +22444,12 @@ function renderFunil(){
     const QUAD_GAP=6, PW4=(SW-3*QUAD_GAP)/4, PAIR_GAP=8, PW2=(SW-PAIR_GAP)/2;
     const y0=0, y1=BH+GAP, y2=2*(BH+GAP);
     SH=3*(BH+GAP)-GAP;
-    const tot1=cnt1+cnt2+cnt3+cnt4;
     const pctS1=cnt0>0?(cnt1/cnt0)*100:0;
     const pctS2=cnt0>0?(cnt2/cnt0)*100:0;
     const pctS3=cnt0>0?(cnt3/cnt0)*100:0;
     const pctS4=cnt0>0?(cnt4/cnt0)*100:0;
-    const pctS5=tot1>0?(cnt5/tot1)*100:0;
-    const pctS6=tot1>0?(cnt6/tot1)*100:0;
+    const pctS5=cnt0>0?(cnt5/cnt0)*100:0;
+    const pctS6=cnt0>0?(cnt6/cnt0)*100:0;
     // Linha 0: s0 (full)
     svgBlocks+=`
       <rect x="0" y="${y0}" width="${SW}" height="${BH}" rx="10" fill="${s0.fill}" fill-opacity="0.85"/>
@@ -22673,7 +22716,7 @@ function renderFunil(){
             const n1=s1?d[s1.id]||0:0;
             const n2=s2?d[s2.id]||0:0;
             const tr1=n0>0?(n1/n0*100):0;
-            const tr2=n1>0?(n2/n1*100):0;
+            const tr2=n0>0?(n2/n0*100):0;   // sobre os compradores do Reto, como o Kit
             const bw=Math.round((n0/maxPrimary)*72);
             const [y2,mo]=m.split("-");
             const tr1C=tr1>=30?"var(--green)":tr1>=15?"var(--amber)":"var(--muted)";
@@ -22682,7 +22725,7 @@ function renderFunil(){
             const cpv=n0>0?invest/n0:0;
             const fat=d.fat||0;
             const roas=invest>0?fat/invest:0;
-            const roasC=roas>=META_ROAS?"var(--green)":roas>=(META_ROAS*0.85)?"var(--amber)":"var(--red)";
+            const roasC=roas>=META_ROAS?"var(--green)":roas>=(META_ROAS*0.9)?"var(--amber)":"var(--red)";
             return `<tr style="border-top:1px solid var(--border)">
               <td style="padding:8px 10px;color:var(--text-strong);font-weight:600;font-family:'JetBrains Mono',monospace;font-size:11px">${mo}/${y2}</td>
               <td style="padding:8px 10px;text-align:right;font-family:'JetBrains Mono',monospace;color:var(--text)">${invest>0?fBRL(invest):"—"}</td>
@@ -22780,7 +22823,7 @@ function renderFunil(){
         reto:_dR,kit_orden:_dKO,cero:_dC,mapa:_dM,
         trKitOrden:_dR>0?(_dKO/_dR)*100:0,
         trCero:_dR>0?(_dC/_dR)*100:0,
-        trMapa:_dC>0?(_dM/_dC)*100:0});
+        trMapa:_dR>0?(_dM/_dR)*100:0});
     }
   }
   el.innerHTML=`
@@ -22807,8 +22850,8 @@ function renderFunil(){
             return `<div class="kc"><div class="kc-lbl">Take rate ${s.label.split(" ")[0]}</div><div class="kc-val kc-val-sm" style="color:${upsellColors[i%upsellColors.length]}">${pct.toFixed(1)}%</div><div class="kc-sub">${cnt} de ${cnt0} compraram</div></div>`;
           }).join("")
         : [
-            s1?`<div class="kc"><div class="kc-lbl">Take rate ${s1.label.split(" ")[0]}</div><div class="kc-val kc-val-sm">${taxaAscensao.toFixed(1)}%</div><div class="kc-sub">${cnt1} de ${cnt0} compraram</div></div>`:"",
-            s2?`<div class="kc"><div class="kc-lbl">Take rate ${s2.label.split(" ")[0]}</div><div class="kc-val kc-val-sm" style="color:#34d399">${(taxaMapa||0).toFixed(1)}%</div><div class="kc-sub">${cnt2} de ${cnt1} compraram</div></div>`:"",
+            s1?`<div class="kc"><div class="kc-lbl">Take rate ${s1.label.split(" ")[0]}</div><div class="kc-val kc-val-sm">${(cnt0>0?cnt1/cnt0*100:0).toFixed(1)}%</div><div class="kc-sub">${cnt1} de ${cnt0} compraram</div></div>`:"",
+            s2?`<div class="kc"><div class="kc-lbl">Take rate ${s2.label.split(" ")[0]}</div><div class="kc-val kc-val-sm" style="color:#34d399">${(cnt0>0?cnt2/cnt0*100:0).toFixed(1)}%</div><div class="kc-sub">${cnt2} de ${cnt0} compraram</div></div>`:"",
           ].join("")
       }
       ${ticketCards}
@@ -22870,7 +22913,7 @@ function renderFunil(){
       ],52,12);
       setupTip("c-tr-mapa","t-tr-mapa",_trPoints,[
         {key:"trMapa",color:"#34d399",name:"Take rate Mapa",fmt:function(v){return v.toFixed(1)+"%";}},
-        {key:"cero",color:"var(--muted)",name:"Vendas Cero",fmt:function(v){return v+" vdas";}},
+        {key:"reto",color:"var(--muted)",name:"Vendas Reto",fmt:function(v){return v+" vdas";}},
         {key:"mapa",color:"#34d399",name:"Vendas Mapa",fmt:function(v){return v+" vdas";}}
       ],52,12);
     });
@@ -22931,10 +22974,12 @@ function renderResumo(){
   // Emoji de status
   function em(val, meta, higher){
     if(!meta||val===0) return "";
-    const ratio=higher ? val/meta : meta/val;
-    if(ratio>=1)   return "🟢";
-    if(ratio>=0.85) return "🟡";
-    return "🔴";
+    if(isFeo){ // FEO segue como estava
+      const ratio=higher ? val/meta : meta/val;
+      return ratio>=1?"🟢":ratio>=0.85?"🟡":"🔴";
+    }
+    const c=statusColor(val,meta,higher);   // mesma régua dos cartões (amarelo = até 10% fora)
+    return c==="#34d399"?"🟢":c==="#fbbf24"?"🟡":"🔴";
   }
 
   // Formata data "dd/mm"
