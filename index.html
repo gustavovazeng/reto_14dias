@@ -18172,6 +18172,12 @@ const SHEET_VTURB_RET = "Base VTurb - retenção - Reto";  // retenção no 1º 
 const SHEET_VTURB_VID     = "Base VTurb - vídeos - Reto";       // aba VSL: lista de vídeos (nome, pasta, teste A/B, tipo)
 const SHEET_ID_BR         = "18ELlonLKzH7hxov92k5YggvKMT-Z5V9nMTC9atdnHis"; // outra planilha (webhook Whop da B Ready) que também recebe vendas do Reto
 const SHEET_WHOP_BR       = "Base vendas - Whop - automatizado";
+// ── Vendas por anúncio vindas do gerenciador (Gustavo, 29/12) ──────────────
+// O checkout novo do Reto (27/12 à noite) não repassa as UTMs, e a venda chega sem anúncio.
+// Na aba Anúncios, a partir de GER_DESDE, o dia em que menos de GER_COBERTURA das vendas
+// reais têm anúncio usa as compras do gerenciador. Quando as UTMs voltarem, o dia volta
+// sozinho para a venda real. Os totais (cartões e demais abas) seguem com a venda real.
+const GER_DESDE="2026-12-27", GER_COBERTURA=0.85;
 const VTURB_COMPANY_ID    ="0bba8a9a-ae5d-49b9-91f0-68499c342cb8"; // miniaturas: cdn.converteai.net/<company>/players/<player>/thumbnail.jpg
 
 // ── Aba VSL: lê o código sck da VTurb em qualquer coluna da linha de venda ──
@@ -19447,6 +19453,7 @@ async function loadData(force=false){
     // ── Meta ──────────────────────────────────────────────────────────────
     const mD={}, mByAd={}, mByAdByDate={}, mByCamp={}, mByCampByDate={}, mByAdId={}, mByCountry={}, mByPlatform={};
     const mDByTemp={frio:{},morno:{},quente:{}};
+    const gerByAdDate={};   // compras do gerenciador: adId → dia → quantidade
     for(const r of parseSheet(mj)){
       const d=toISO(r["Date"]);if(!d)continue;
       if(!mD[d])mD[d]={spend:0,clicks:0,impressions:0,landingViews:0,checkouts:0,purchases:0};
@@ -19459,6 +19466,8 @@ async function loadData(force=false){
       mD[d].checkouts    += piS(r["Action Omni Initiated Checkout"]||r["Action FB Pixel Initiate Checkout (Offsite Conversion)"]);
       mD[d].purchases    += piS(r["Action Omni Purchase"]);
       const adId=r["Ad ID"]||r["Ad Id"]||"";
+      const _gerV=piS(r["Action Omni Purchase"]);
+      if(adId&&_gerV&&d>=GER_DESDE){ if(!gerByAdDate[adId])gerByAdDate[adId]={}; gerByAdDate[adId][d]=(gerByAdDate[adId][d]||0)+_gerV; }
       const adName=r["Ad Name"]||"";
       const igUrl=r["Instagram Permalink URL"]||"";
       const campName=r["Campaign Name"]||"—";
@@ -19658,6 +19667,18 @@ async function loadData(force=false){
       if(!vD[d].valorUpsell) vD[d].valorUpsell=0;
       vD[d].valorUpsell+=u.totalUSD;
     }
+    // Dias sem UTM: troca a venda por anúncio pelas compras do gerenciador (ver GER_DESDE)
+    const _comAd={}, _gerDia={}, diasGer=new Set();
+    for(const x of Object.values(vByAdDate)) for(const d in x) _comAd[d]=(_comAd[d]||0)+x[d].qtd;
+    for(const x of Object.values(gerByAdDate)) for(const d in x) _gerDia[d]=(_gerDia[d]||0)+x[d];
+    for(const d in vD) if(d>=GER_DESDE&&vD[d].qtd>0&&_gerDia[d]>0&&(_comAd[d]||0)<GER_COBERTURA*vD[d].qtd) diasGer.add(d);
+    for(const x of Object.values(vByAdDate)) for(const d of diasGer) delete x[d];
+    for(const [id,x] of Object.entries(gerByAdDate)) for(const d in x) if(diasGer.has(d)){
+      const tk=(vD[d].valor-(vD[d].valorUpsell||0))/vD[d].qtd;   // ticket real do front no dia
+      if(!vByAdDate[id])vByAdDate[id]={};
+      vByAdDate[id][d]={qtd:x[d],valor:x[d]*tk,taxa:0};
+    }
+    S.diasGer=diasGer;
     S.vendas=vD; S.vendasByAd=vByAd; S.vendasByAdDate=vByAdDate;
     // Build vendasByTemp: attribute each sale to its campaign temperature via adId→mByAdId
     const vByTemp={frio:{},morno:{},quente:{}};
@@ -21344,13 +21365,20 @@ function renderAnuncios(){
   // Reto funnel: só "reto"; FEO funnel: só "feo" (Reto upsell não conta como comprador do front-end)
   const primaryProdId=isFeo?"feo":"reto";
   const adBuyersMap=new Map();
+  // Dias com vendas do gerenciador: não se sabe quem comprou por qual anúncio, então o faturamento
+  // do funil entra pela média real por comprador do dia (gerRev), e não pelos compradores do anúncio.
+  const diasGer=isFeo?new Set():(S.diasGer||new Set());
+  const adRevMap=new Map();   // igual ao adBuyersMap, sem os dias do gerenciador
+  const gerBuyers={};         // dia → compradores reais do Reto
   for(const r of dd.funilRows){
     const dt=toISO(r["Data da compra"]||"")||"";
     if(dt<start||dt>end) continue;
     if((r["Status da compra"]||"").trim()!=="Paga") continue;
     if(classifyProduct(r["Nome do produto"]||"",isFeo?"feo":"reto")!==primaryProdId) continue;
+    if(diasGer.has(dt)){ const k=_getCanonical(r); if(k) (gerBuyers[dt]=gerBuyers[dt]||new Set()).add(k); }
     const adId=extractAdId(r["Ad Id"]||"");if(!adId)continue;
     const key=_getCanonical(r);if(!key)continue;
+    if(!diasGer.has(dt)){ if(!adRevMap.has(adId)) adRevMap.set(adId,new Set()); adRevMap.get(adId).add(key); }
     if(!adBuyersMap.has(adId)) adBuyersMap.set(adId,new Set());
     adBuyersMap.get(adId).add(key);
   }
@@ -21361,6 +21389,19 @@ function renderAnuncios(){
     if((r["Status da compra"]||"").trim()!=="Paga") continue;
     const key=_getCanonical(r);if(!key)continue;
     buyerTotalSpent.set(key,(buyerTotalSpent.get(key)||0)+(parseFloat(r["Valor do produto"])||0));
+  }
+  const gerMedia={};
+  for(const [d,ks] of Object.entries(gerBuyers)){ let t=0; for(const k of ks) t+=(buyerTotalSpent.get(k)||0); gerMedia[d]=ks.size?t/ks.size:0; }
+  // Faturamento do funil de um conjunto de anúncios no período
+  function funilRevDe(ids){
+    const ks=new Set(); let t=0;
+    for(const id of ids){
+      for(const k of (adRevMap.get(id)||[])) ks.add(k);
+      const byD=dd.vendasByAdDate[id]||{};
+      for(const d of diasGer) if(d>=start&&d<=end&&byD[d]) t+=byD[d].qtd*(gerMedia[d]||0);
+    }
+    for(const k of ks) t+=(buyerTotalSpent.get(k)||0);
+    return t;
   }
   // keyToProds: buyerKey → Set<productId> (compras pagas, sem filtro de data — para take rate por campanha/anúncio)
   const keyToProds=new Map();
@@ -21399,11 +21440,11 @@ function renderAnuncios(){
       if(vd>=start&&vd<=end) countryStats[country].qtd+=vv.qtd;
     }
     if(!countryBuyerSets[country]) countryBuyerSets[country]=new Set();
-    for(const ek of (adBuyersMap.get(adId)||new Set())) countryBuyerSets[country].add(ek);
+    countryBuyerSets[country].add(adId);
   }
-  for(const [country,keys] of Object.entries(countryBuyerSets)){
+  for(const [country,ids] of Object.entries(countryBuyerSets)){
     if(!countryStats[country]) countryStats[country]={spend:0,clicks:0,impressions:0,qtd:0,funilRev:0};
-    for(const ek of keys) countryStats[country].funilRev+=(buyerTotalSpent.get(ek)||0);
+    countryStats[country].funilRev+=funilRevDe(ids);
   }
 
   // ── 1c. Constrói linhas de campanha (filtradas por país quando necessário)
@@ -21446,8 +21487,7 @@ function renderAnuncios(){
     for(const adId of adIdsC){
       for(const ek of (adBuyersMap.get(adId)||new Set())) campEvKeys.add(ek);
     }
-    let campFunilRev=0;
-    for(const ek of campEvKeys) campFunilRev+=(buyerTotalSpent.get(ek)||0);
+    const campFunilRev=funilRevDe(adIdsC);
     let _cCero=0,_cMapa=0;
     for(const ek of campEvKeys){
       const prods=keyToProds.get(ek)||new Set();
@@ -21567,10 +21607,8 @@ function renderAnuncios(){
       let totalAscensoes=0;
       const adEvKeys=new Set();
       for(const adId of useIds){
-        for(const eventKey of (adBuyersMap.get(adId)||new Set())){
-          totalAscensoes+=(buyerTotalSpent.get(eventKey)||0);
-          adEvKeys.add(eventKey);
-        }
+        totalAscensoes+=funilRevDe([adId]);
+        for(const eventKey of (adBuyersMap.get(adId)||new Set())) adEvKeys.add(eventKey);
       }
       let _aCero=0,_aMapa=0;
       for(const ek of adEvKeys){
@@ -21690,6 +21728,15 @@ function renderAnuncios(){
       <div class="kc" style="border-color:${sb(totCtr,isFeo?null:METAS_T.ctr.val,true)}"><div class="kc-lbl">CTR</div><div class="kc-val" style="color:${sc(totCtr,isFeo?null:METAS_T.ctr.val,true)};font-size:18px">${fPct(totCtr)}</div>${isFeo?"":`<div class="kc-sub">meta ${fPct(METAS_T.ctr.val)}</div>`}</div>
       <div class="kc" style="border-color:${sb(totCpm,isFeo?null:METAS_T.cpm.val,false)}"><div class="kc-lbl">CPM</div><div class="kc-val" style="color:${sc(totCpm,isFeo?null:METAS_T.cpm.val,false)};font-size:18px">${fBRL(totCpm)}</div>${isFeo?"":`<div class="kc-sub">meta ${fBRL(METAS_T.cpm.val)}</div>`}</div>
     </div>
+
+    ${(()=>{
+      const ds=[...diasGer].filter(d=>d>=start&&d<=end).sort(); if(!ds.length) return "";
+      let g=0,v=0; for(const x of Object.values(dd.vendasByAdDate)) for(const d of ds) if(x[d]) g+=x[d].qtd;
+      for(const d of ds) v+=dd.vendas[d].qtd;
+      const seg=ds.every((d,i)=>!i||addDays(ds[i-1],1)===d);
+      const q=ds.length===1?fDate(ds[0]):seg?`${fDate(ds[0])} a ${fDate(ds[ds.length-1])}`:ds.map(fDate).join(", ");
+      return `<div id="nota-ger" style="font-size:11px;color:var(--text);background:rgba(251,191,36,.08);border:1px solid rgba(251,191,36,.3);border-radius:10px;padding:10px 14px;margin-bottom:20px;line-height:1.6">Checkout sem UTM: em ${q}, as vendas por país, campanha e anúncio são as compras do gerenciador (${g}; vendas reais: ${v}). ROAS com o ticket real do dia; ROAS total com a média do funil por comprador do dia. TR Cero e TR Mapa só consideram compradores com anúncio identificado.</div>`;
+    })()}
 
     ${(()=>{
       // Tabela de países — dinâmica, derivada dos adsets do Meta CSV
