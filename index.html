@@ -11100,28 +11100,26 @@ function renderVSL(){
     ${td(pc(r.playRate))}
     ${td(_vslRetCel(r,"1"))}
     ${td(_vslRetCel(r,"p"))}
-    ${td(r.up>0?n(r.clicks):"—")}
-    ${td(n(r.vF),"var(--text-strong)",700)}
-    ${td(r.conv===null?"—":r.conv.toFixed(2)+"%",best&&best.pid===r.pid?"#34d399":"var(--text-strong)",700)}
     ${td(r.convCl===null?"—":r.convCl.toFixed(1)+"%","var(--text-strong)",700)}
     ${td(fBRL(r.fat))}
+    ${td(n(r.vF),"var(--text-strong)",700)}
+    ${td(r.conv===null?"—":r.conv.toFixed(2)+"%",best&&best.pid===r.pid?"#34d399":"var(--text-strong)",700)}
     ${roasCell(r.roasF)}
     ${roasCell(r.roasT,META_ROAS_FUNIL)}
   </tr>`;};
   const semRow=sem&&(sem.vF||sem.vA1||sem.vA2)?`<tr style="border-bottom:1px solid var(--border)">
     <td style="padding:8px 14px"><div style="display:flex;align-items:center;gap:12px">${_vslThumb("_sem")}<span style="color:var(--hint);font-style:italic;font-size:11px">Sem código (vídeo não identificado)</span></div></td>
     <td></td>${td("—","var(--hint)")}${td("—","var(--hint)")}${td("—","var(--hint)")}${td("—","var(--hint)")}${td("—","var(--hint)")}${td("—","var(--hint)")}${td("—","var(--hint)")}${td("—","var(--hint)")}
-    ${td(n(sem.vF))}${td("—","var(--hint)")}${td("—","var(--hint)")}
-    ${td(fBRL(sem.fat))}<td></td><td></td></tr>`:"";
+    ${td(fBRL(sem.fat))}${td(n(sem.vF))}${td("—","var(--hint)")}<td></td><td></td></tr>`:"";
   const rF=T.inv>0?T.fatF/T.inv:0, rT=T.inv>0?T.fat/T.inv:0;
   const totRow=`<tr style="background:var(--surf)">
     <td style="padding:10px 14px;color:var(--text-strong);font-weight:700;font-size:11px">Total</td><td></td>
     ${td("100%","var(--text-strong)",700)}${td("100%","var(--text-strong)",700)}
     ${td(fBRL(T.inv),"var(--text-strong)",700)}${td(n(T.up),"var(--text-strong)",700)}
-    ${td(pc(T.uv?T.up/T.uv*100:null))}${td(_vslRetCel(T,"1"))}${td(_vslRetCel(T,"p"))}${td(n(T.clicks),"var(--text-strong)",700)}
-    ${td(n(T.vF),"var(--text-strong)",700)}${td(T.up?(T.vF/T.up*100).toFixed(2)+"%":"—","var(--text-strong)",700)}
+    ${td(pc(T.uv?T.up/T.uv*100:null))}${td(_vslRetCel(T,"1"))}${td(_vslRetCel(T,"p"))}
     ${td(T.clicks?(T.vF/T.clicks*100).toFixed(1)+"%":"—","var(--text-strong)",700)}
-    ${td(fBRL(T.fat),"var(--text-strong)",700)}${roasCell(rF)}${roasCell(rT,META_ROAS_FUNIL)}</tr>`;
+    ${td(fBRL(T.fat),"var(--text-strong)",700)}
+    ${td(n(T.vF),"var(--text-strong)",700)}${td(T.up?(T.vF/T.up*100).toFixed(2)+"%":"—","var(--text-strong)",700)}${roasCell(rF)}${roasCell(rT,META_ROAS_FUNIL)}</tr>`;
   const UT=ups.reduce((t,r)=>{t.up+=r.up;return t;},{up:0});
   const vA1all=rows.reduce((s2,r)=>s2+r.vA1,0);
   const upsTbl=ups.length?`
@@ -11150,11 +11148,11 @@ function renderVSL(){
       <table style="width:100%;border-collapse:collapse;font-size:11px">
         <thead><tr>
           ${th("","Vídeo","left")}${th("","Status","center")}${th("shHoje","% Tráfego hoje")}${th("shPer","% Tráfego período")}
-          ${th("inv","Investimento")}${th("up","Plays únicos")}${th("playRate","Play rate")}${th("ret1","Retenção 1º min")}${th("retP","Retenção até o pitch")}${th("clicks","Cliques no botão")}
-          ${th("vF","Vendas")}${th("conv","Conversão")}${th("convCl","Conv. sobre cliques")}
-          ${th("fat","Faturamento")}${th("roasF","ROAS do front")}${th("roasT","ROAS total")}
+          ${th("inv","Investimento")}${th("up","Plays únicos")}${th("playRate","Play rate")}${th("ret1","Retenção 1º min")}${th("retP","Retenção até o pitch")}
+          ${th("convCl","Conv. sobre cliques")}
+          ${th("fat","Faturamento")}${th("vF","Vendas")}${th("conv","Conversão")}${th("roasF","ROAS do front")}${th("roasT","ROAS total")}
         </tr></thead>
-        <tbody>${vsl.map(linha).join("")||`<tr><td colspan="16" style="padding:24px;text-align:center;color:var(--hint);font-size:12px">Sem dados no período</td></tr>`}${semRow}${totRow}</tbody>
+        <tbody>${vsl.map(linha).join("")||`<tr><td colspan="15" style="padding:24px;text-align:center;color:var(--hint);font-size:12px">Sem dados no período</td></tr>`}${semRow}${totRow}</tbody>
       </table>
       </div>
     </div>
@@ -20342,7 +20340,7 @@ function renderVSL(){
             pctP:tot.up>0?p.up/tot.up*100:0,pctH:upHojeTot>0?p.upHoje/upHojeTot*100:0,nome:(vid[p.pid]&&vid[p.pid].nome)||p.pid};
   };
   const dec=rows.map(p=>({p,x:m(p)}));
-  const keyOf={up:r=>r.p.up,hoje:r=>r.x.pctH,per:r=>r.x.pctP,inv:r=>r.p.inv,pr:r=>r.x.playRate,ret1:r=>_vslRet1(r.p)??-1,retP:r=>_vslRetP(r.p)??-1,clicks:r=>r.p.clicks,vendas:r=>r.p.vendas,conv:r=>r.x.conv,convCl:r=>r.x.convCl??-1,fat:r=>r.x.fat,roasF:r=>r.x.roasF,roasT:r=>r.x.roasT,nome:r=>r.x.nome};
+  const keyOf={up:r=>r.p.up,hoje:r=>r.x.pctH,per:r=>r.x.pctP,inv:r=>r.p.inv,pr:r=>r.x.playRate,ret1:r=>_vslRet1(r.p)??-1,retP:r=>_vslRetP(r.p)??-1,vendas:r=>r.p.vendas,conv:r=>r.x.conv,convCl:r=>r.x.convCl??-1,fat:r=>r.x.fat,roasF:r=>r.x.roasF,roasT:r=>r.x.roasT,nome:r=>r.x.nome};
   const kf=keyOf[_vslSort.col]||keyOf.up;
   dec.sort((a,b)=>{const va=kf(a),vb=kf(b); const c=typeof va==="string"?va.localeCompare(vb):va-vb; return _vslSort.dir==="asc"?c:-c;});
   const semM=m(sem), totM=m(tot);
@@ -20364,22 +20362,22 @@ function renderVSL(){
       <td style="${td};text-align:center"><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${ativo?"#34d399":"#f87171"}" title="${ativo?"recebeu plays no último dia":"sem plays no último dia"}"></span></td>
       <td style="${td}">${f1(x.pctH)}</td><td style="${td}">${f1(x.pctP)}</td>
       <td style="${td}">${fBRL(p.inv)}</td><td style="${td}">${nf(p.up)}</td>
-      <td style="${td}">${f1(x.playRate)}</td><td style="${td}">${_vslRetCel(p,"1")}</td><td style="${td}">${_vslRetCel(p,"p")}</td><td style="${td}">${p.up>0?nf(p.clicks):"—"}</td>
-      <td style="${td};font-weight:700">${nf(p.vendas)}</td><td style="${td};font-weight:700;color:#34d399">${f2(x.conv)}</td><td style="${td};font-weight:700">${x.convCl===null?"—":f1(x.convCl)}</td>
-      <td style="${td}">${fBRL(x.fat)}</td><td style="${td}">${fx(x.roasF)}</td><td style="${td};font-weight:700">${fx(x.roasT)}</td>
+      <td style="${td}">${f1(x.playRate)}</td><td style="${td}">${_vslRetCel(p,"1")}</td><td style="${td}">${_vslRetCel(p,"p")}</td>
+      <td style="${td};font-weight:700">${x.convCl===null?"—":f1(x.convCl)}</td>
+      <td style="${td}">${fBRL(x.fat)}</td><td style="${td};font-weight:700">${nf(p.vendas)}</td><td style="${td};font-weight:700;color:#34d399">${f2(x.conv)}</td><td style="${td}">${fx(x.roasF)}</td><td style="${td};font-weight:700">${fx(x.roasT)}</td>
     </tr>`;
   };
   const semRow=`<tr style="background:rgba(255,255,255,.03)">
       <td style="${td}"></td><td style="${td};text-align:left;font-weight:600;color:var(--hint)">Sem código<div style="font-size:9px;font-weight:400;margin-top:2px">vendas sem vídeo identificado (${semPct.toFixed(0)}% das vendas)</div></td><td style="${td}"></td>
       <td style="${td}">—</td><td style="${td}">—</td><td style="${td}">—</td><td style="${td}">—</td><td style="${td}">—</td><td style="${td}">—</td><td style="${td}">—</td><td style="${td}">—</td>
-      <td style="${td};font-weight:700">${nf(sem.vendas)}</td><td style="${td}">—</td><td style="${td}">—</td>
-      <td style="${td}">${fBRL(semM.fat)}</td><td style="${td}">—</td><td style="${td}">—</td></tr>`;
+      
+      <td style="${td}">${fBRL(semM.fat)}</td><td style="${td};font-weight:700">${nf(sem.vendas)}</td><td style="${td}">—</td><td style="${td}">—</td><td style="${td}">—</td></tr>`;
   const totRow=`<tr style="background:rgba(59,130,246,.07);font-weight:700">
       <td style="${td}"></td><td style="${td};text-align:left">Total (inclui sem código)</td><td style="${td}"></td>
       <td style="${td}">100%</td><td style="${td}">100%</td><td style="${td}">${fBRL(tot.inv)}</td><td style="${td}">${nf(tot.up)}</td>
-      <td style="${td}">${f1(totM.playRate)}</td><td style="${td}">${_vslRetCel(tot,"1")}</td><td style="${td}">${_vslRetCel(tot,"p")}</td><td style="${td}">${nf(tot.clicks)}</td>
-      <td style="${td}">${nf(tot.vendas)}</td><td style="${td};color:#34d399">${f2(totM.conv)}</td><td style="${td}">${totM.convCl===null?"—":f1(totM.convCl)}</td>
-      <td style="${td}">${fBRL(totM.fat)}</td><td style="${td}">${fx(totM.roasF)}</td><td style="${td}">${fx(totM.roasT)}</td></tr>`;
+      <td style="${td}">${f1(totM.playRate)}</td><td style="${td}">${_vslRetCel(tot,"1")}</td><td style="${td}">${_vslRetCel(tot,"p")}</td>
+      <td style="${td}">${totM.convCl===null?"—":f1(totM.convCl)}</td>
+      <td style="${td}">${fBRL(totM.fat)}</td><td style="${td}">${nf(tot.vendas)}</td><td style="${td};color:#34d399">${f2(totM.conv)}</td><td style="${td}">${fx(totM.roasF)}</td><td style="${td}">${fx(totM.roasT)}</td></tr>`;
   const upTable=upRows.length?`
     <div class="section-lbl">Vídeos de upsell / downsell</div>
     <div style="background:var(--card);border:1px solid var(--border);border-radius:14px;overflow:auto;margin-bottom:20px">
@@ -20406,7 +20404,7 @@ function renderVSL(){
     <div class="section-lbl">VSLs (vídeos de front)</div>
     <div style="background:var(--card);border:1px solid var(--border);border-radius:14px;overflow:auto;margin-bottom:8px">
       <table style="width:100%;border-collapse:collapse;font-size:11px"><thead><tr>
-        ${thp("","left")}${th("Vídeo","nome","left")}${thp("Status","center")}${th("% tráfego hoje","hoje")}${th("% tráfego período","per")}${th("Investimento","inv")}${th("Plays únicos","up")}${th("Play rate","pr")}${th("Retenção 1º min","ret1")}${th("Retenção até o pitch","retP")}${th("Cliques no botão","clicks")}${th("Vendas","vendas")}${th("Conversão","conv")}${th("Conv. sobre cliques","convCl")}${th("Faturamento","fat")}${th("ROAS front","roasF")}${th("ROAS total","roasT")}
+        ${thp("","left")}${th("Vídeo","nome","left")}${thp("Status","center")}${th("% tráfego hoje","hoje")}${th("% tráfego período","per")}${th("Investimento","inv")}${th("Plays únicos","up")}${th("Play rate","pr")}${th("Retenção 1º min","ret1")}${th("Retenção até o pitch","retP")}${th("Conv. sobre cliques","convCl")}${th("Faturamento","fat")}${th("Vendas","vendas")}${th("Conversão","conv")}${th("ROAS front","roasF")}${th("ROAS total","roasT")}
       </tr></thead><tbody>${dec.map(rowHtml).join("")}${semRow}${totRow}</tbody></table>
     </div>
     <div style="font-size:10px;color:var(--hint);margin-bottom:22px;line-height:1.5">Conversão = vendas do Reto ÷ plays únicos. Conv. sobre cliques = as mesmas vendas ÷ cliques no botão da VSL (VTurb); no total entram também as vendas sem código. Investimento é uma estimativa: o gasto do Meta de cada dia é dividido pela fatia de plays únicos de cada vídeo no dia. Upsells herdam o vídeo da primeira compra do Reto da mesma pessoa (e-mail ou telefone). “Maior conversão” só considera vídeos com 500+ plays únicos. Dia = fuso do México (UTC-6).<br>${_vslRetNota()}</div>
