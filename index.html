@@ -6982,6 +6982,7 @@ const SHEET_MAPA_ASC = "Vendas Hotmart - Mapa Ascensao";  // ascensão 1 (Mapa)
 // A planilha é compartilhada com os outros funis, por isso as abas têm
 // " - Cero" no nome, como a Base Meta e as abas de vendas.
 const SHEET_VTURB     = "Base VTurb - Cero";           // dia × vídeo: plays, plays únicos, cliques, conversões da VTurb
+const SHEET_VTURB_RET = "Base VTurb - retenção - Cero";  // retenção no 1º minuto e até o pitch, por vídeo e intervalo de datas
 const SHEET_VTURB_VID = "Base VTurb - vídeos - Cero";  // player_id → nome, pasta, teste A/B, tipo (vsl/upsell)
 
 // Nome do dashboard (usado nos títulos e nos resumos copiáveis)
@@ -7715,7 +7716,8 @@ async function loadData(force=false){
   const salesByTab={}; _salesTabs.forEach((t,i)=>{ salesByTab[t]=_salesJ[i]; });
   // VTurb (aba VSL) — números vêm com vírgula decimal (planilha em pt-BR)
   try{
-    const [vtj,vvj]=await Promise.all([_fetchSafe(SHEET_VTURB,"M",5000),_fetchSafe(SHEET_VTURB_VID,"F",1000)]);
+    const [vtj,vvj,vrj]=await Promise.all([_fetchSafe(SHEET_VTURB,"M",5000),_fetchSafe(SHEET_VTURB_VID,"F",1000),_fetchSafe(SHEET_VTURB_RET,"J",1000)]);
+    S.vturbRet=_vslRetParse(vrj);
     const _nv=v=>parseFloat(String(v||"").replace(/\./g,"").replace(",","."))||0;
     S.vturbRows=parseSheet(vtj).filter(r=>/^\d{4}-\d\d-\d\d$/.test(r["dia"]||"")&&r["player_id"]).map(r=>({
       dia:r["dia"], pid:r["player_id"].toLowerCase(), views:_nv(r["views"]), uv:_nv(r["unique_views"]),
@@ -7723,7 +7725,7 @@ async function loadData(force=false){
       clicks:_nv(r["button_clicks"]), convV:_nv(r["conversions_vturb"]), revV:_nv(r["revenue_vturb_usd"]), at:r["atualizado_em"]||""}));
     S.vturbVids={}; for(const r of parseSheet(vvj)) if(r["player_id"]) S.vturbVids[r["player_id"].toLowerCase()]={nome:r["nome"],pasta:r["pasta"],teste:r["teste_ab"],tipo:(r["tipo"]||"vsl").toLowerCase()};
     console.log("[vturb]",S.vturbRows.length,"linhas dia×vídeo |",Object.keys(S.vturbVids).length,"vídeos");
-  }catch(ev){ console.warn("[vturb] falhou:",ev.message); S.vturbRows=[]; S.vturbVids={}; }
+  }catch(ev){ console.warn("[vturb] falhou:",ev.message); S.vturbRows=[]; S.vturbVids={}; S.vturbRet=[]; }
   console.log("[sheets] Meta:",mj.values.length-1,"linhas |",_salesTabs.map(t=>`${t}: ${salesByTab[t].values.length-1}`).join(" | "));
   // Vêm prontos da raiz (fora dela, ficam vazios): o webinário do Mapa já
   // atribuído e as vendas do Cero pagas na Whop.
@@ -8745,6 +8747,11 @@ function renderTrafego(){
   const p3Daily=getDailyT(p3Start,p3End);
   const p3Tot=getTotalsT(p3Daily);
 
+  // Período selecionado: acompanha o filtro de data; taxas e custos saem dos totais do período
+  const selDaily=getDailyT(S.startDate||"0000-00-00",S.endDate||"9999-12-31");
+  const selDe =S.startDate||(selDaily[0]||{}).date||today;
+  const selAte=S.endDate||(selDaily[selDaily.length-1]||{}).date||today;
+
   const daily=getDailyT(S.startDate,S.endDate);
 
   // Definição das métricas: key, label, fmtFn, metaVal, higher, rawKey (para statusColor)
@@ -8827,6 +8834,11 @@ function renderTrafego(){
     </div>
     ${S.error?`<div class="err">⚠️ ${S.error}</div>`:""}
     ${retoTempFilterBar()}
+    <div class="section-lbl">Período selecionado — ${fDateBR(selDe)}${selDe!==selAte?" a "+fDateBR(selAte):""}</div>
+    <div style="display:grid;grid-template-columns:repeat(8,1fr);gap:10px;margin-bottom:16px">
+      ${metricsRow(getTotalsT(selDaily))}
+    </div>
+
     <div class="section-lbl">Hoje — ${fDateBR(today)}</div>
     <div style="display:grid;grid-template-columns:repeat(8,1fr);gap:10px;margin-bottom:16px">
       ${metricsRow(todayM)}
@@ -10937,6 +10949,37 @@ function copyResumo(){
 const VTURB_CIA = "0bba8a9a-ae5d-49b9-91f0-68499c342cb8";
 const VSL_MIN_PLAYS = 500;   // piso para disputar "maior conversão"
 
+// Retenção: a VTurb não entrega por dia, só por intervalo. Cada linha da aba é um
+// intervalo medido de um vídeo; o dia usa o intervalo mais recente que o contém,
+// e o período pondera pelos plays únicos do dia. Dia sem medição não entra na média.
+function _vslRetParse(j){
+  const n=v=>{const t=String(v==null?"":v).trim(); if(!t) return null; const x=parseFloat(t.replace(/\./g,"").replace(",",".")); return isNaN(x)?null:x;};
+  return ((j&&j.values)||[]).slice(1).filter(l=>/^\d{4}-\d\d-\d\d$/.test(l[0]||"")&&l[2]).map(l=>({
+    ini:l[0], fim:l[1], pid:String(l[2]).trim().toLowerCase(), r1:n(l[4]), rp:n(l[7]), semPitch:/^n/i.test(l[8]||"")}));
+}
+function _vslRetSoma(r,pid,dia,up){
+  let b=null;
+  for(const x of (S.vturbRet||[])) if(x.pid===pid&&x.ini<=dia&&x.fim>=dia&&(!b||x.ini>b.ini)) b=x;
+  if(!b||!(up>0)) return;
+  if(b.r1!==null){ r.r1W+=b.r1*up; r.r1P+=up; }
+  if(b.rp!==null){ r.rpW+=b.rp*up; r.rpP+=up; }
+  if(b.semPitch) r.semPitch=true;
+  if(!r.retDe||b.ini<r.retDe) r.retDe=b.ini;
+  if(!r.retAte||b.fim>r.retAte) r.retAte=b.fim;
+}
+const _vslRet1=r=>r.r1P>0?r.r1W/r.r1P:null;
+const _vslRetP=r=>r.rpP>0?r.rpW/r.rpP:null;
+function _vslRetCel(r,qual){
+  const v=qual==="p"?_vslRetP(r):_vslRet1(r);
+  const quando=r.retDe?`Medido de ${fDateBR(r.retDe)} a ${fDateBR(r.retAte)}`:"Sem medição da VTurb no período";
+  if(v===null&&qual==="p"&&r.semPitch) return `<span title="O segundo do pitch não está configurado neste vídeo na VTurb" style="color:var(--hint);font-size:10px">sem pitch</span>`;
+  return `<span title="${quando}"${v===null?' style="color:var(--hint)"':""}>${v===null?"—":v.toFixed(1)+"%"}</span>`;
+}
+function _vslRetNota(){
+  const R=S.vturbRet||[]; if(!R.length) return "";
+  const de=R.reduce((a,x)=>x.ini<a?x.ini:a,R[0].ini), ate=R.reduce((a,x)=>x.fim>a?x.fim:a,R[0].fim);
+  return `Retenção = parte de quem deu play e ainda assistia no segundo 60 (celular) e no momento do pitch; é a média de cada vídeo de ${fDateBR(de)} a ${fDateBR(ate)}, então um dia isolado mostra essa mesma média. "—" = sem medição; "sem pitch" = segundo do pitch não configurado na VTurb.`;
+}
 function _vslAgg(){
   const s=S.startDate||"0000-00-00", e=S.endDate||"9999-12-31";
   const vids=S.vturbVids||{};
@@ -10948,7 +10991,7 @@ function _vslAgg(){
     if(v.em&&!(v.em in byEm)) byEm[v.em]=v.vsl.pid;
     if(v.tel&&!(v.tel in byTel)) byTel[v.tel]=v.vsl.pid; }
   const R={};
-  const row=pid=>R[pid]||(R[pid]={pid,views:0,uv:0,plays:0,up:0,clicks:0,engW:0,convV:0,revV:0,fin:0,
+  const row=pid=>R[pid]||(R[pid]={pid,views:0,uv:0,plays:0,up:0,clicks:0,r1W:0,r1P:0,rpW:0,rpP:0,convV:0,revV:0,fin:0,
     vF:0,fatF:0,vA1:0,fatA1:0,vA2:0,fatA2:0,inv:0,upHoje:0});
   for(const v of V){
     if(v.d<s||v.d>e) continue;
@@ -10976,7 +11019,7 @@ function _vslAgg(){
     const r=r0;
     if(ehVSL(x.pid)&&upDia[x.dia]>0) r.inv+=((S.meta&&S.meta[x.dia]&&S.meta[x.dia].spend)||0)*x.up/upDia[x.dia];
     r.views+=x.views; r.uv+=x.uv; r.plays+=x.plays; r.up+=x.up; r.clicks+=x.clicks;
-    r.engW+=x.eng*x.up; r.convV+=x.convV; r.revV+=x.revV; r.fin+=x.fin;
+    _vslRetSoma(r,x.pid,x.dia,x.up); r.convV+=x.convV; r.revV+=x.revV; r.fin+=x.fin;
   }
   const out=Object.values(R).map(r=>{
     const info=vids[r.pid]||{};
@@ -10985,9 +11028,8 @@ function _vslAgg(){
       // na tabela (como "vsl", sem plays): venda nenhuma pode sumir do total.
       // O filtro que protege o rateio do investimento é o das linhas de plays.
       pasta:info.pasta||"", teste:info.teste||"", tipo:r.pid==="_sem"?"sem":(info.tipo||"vsl"),
-      playRate:r.uv>0?r.up/r.uv*100:0, eng:r.up>0?r.engW/r.up:0,
-      conv:r.up>0?r.vF/r.up*100:null, convVt:r.up>0?r.convV/r.up*100:null,
-      tA1:r.vF>0?r.vA1/r.vF*100:null, tA2:r.vF>0?r.vA2/r.vF*100:null,
+      playRate:r.uv>0?r.up/r.uv*100:0, ret1:_vslRet1(r), retP:_vslRetP(r),
+      conv:r.up>0?r.vF/r.up*100:null, convCl:r.clicks>0?r.vF/r.clicks*100:null,
       fat:r.fatF+r.fatA1+r.fatA2};
   });
   const vs=out.filter(r=>r.tipo==="vsl");
@@ -11023,13 +11065,11 @@ function renderVSL(){
   vsl.sort((a,b)=>{const va=a[st.k]??-1, vb=b[st.k]??-1; return st.dir==="asc"?va-vb:vb-va;});
   const cand=vsl.filter(r=>r.up>=VSL_MIN_PLAYS&&r.conv!==null);
   const best=cand.length?cand.reduce((a,b)=>b.conv>a.conv?b:a):null;
-  const T={up:0,uv:0,vF:0,vA1:0,vA2:0,fat:0,fatF:0,convV:0,inv:0};
+  const T={up:0,uv:0,vF:0,vA1:0,vA2:0,fat:0,fatF:0,clicks:0,r1W:0,r1P:0,rpW:0,rpP:0,inv:0};
   for(const r of [...vsl,...(sem?[sem]:[])]) for(const k in T) T[k]+=r[k]||0;
   const semF=sem?sem.vF:0;
-  const TEM_A1=!!ASC1, TEM_A2=!!ASC2;
+  const TEM_A1=!!ASC1;
   const ASC1L=shortLbl(ASC1)||"Upsell 1";
-  const ASC2L=shortLbl(ASC2)||"Upsell 2";
-  const NCOLS=14+(TEM_A1?1:0)+(TEM_A2?1:0);
   const th=(k,lbl,al="right")=>{
     const act=st.k===k, arrow=act?(st.dir==="asc"?" ↑":" ↓"):" ↕";
     // o espaço antes de onclick é necessário: o _embed_no_raiz.py só reconhece
@@ -11058,33 +11098,29 @@ function renderVSL(){
     ${td(r.inv>0?fBRL(r.inv):"—")}
     ${td(n(r.up))}
     ${td(pc(r.playRate))}
-    ${td(pc(r.eng))}
+    ${td(_vslRetCel(r,"1"))}
+    ${td(_vslRetCel(r,"p"))}
+    ${td(r.up>0?n(r.clicks):"—")}
     ${td(n(r.vF),"var(--text-strong)",700)}
     ${td(r.conv===null?"—":r.conv.toFixed(2)+"%",best&&best.pid===r.pid?"#34d399":"var(--text-strong)",700)}
-    ${td(r.convVt===null?"—":r.convVt.toFixed(2)+"%","var(--hint)")}
-    ${TEM_A1?td(r.tA1>0?r.tA1.toFixed(1)+"%":"—",r.tA1>0?sc(r.tA1,META_TAKE_RATE_ASC1,true):"var(--hint)"):""}
-    ${TEM_A2?td(r.tA2>0?r.tA2.toFixed(1)+"%":"—",r.tA2>0?"#34d399":"var(--hint)"):""}
+    ${td(r.convCl===null?"—":r.convCl.toFixed(1)+"%","var(--text-strong)",700)}
     ${td(fBRL(r.fat))}
     ${roasCell(r.roasF)}
     ${roasCell(r.roasT,META_ROAS_FUNIL)}
   </tr>`;};
   const semRow=sem&&(sem.vF||sem.vA1||sem.vA2)?`<tr style="border-bottom:1px solid var(--border)">
     <td style="padding:8px 14px"><div style="display:flex;align-items:center;gap:12px">${_vslThumb("_sem")}<span style="color:var(--hint);font-style:italic;font-size:11px">Sem código (vídeo não identificado)</span></div></td>
-    <td></td>${td("—","var(--hint)")}${td("—","var(--hint)")}${td("—","var(--hint)")}${td("—","var(--hint)")}${td("—","var(--hint)")}${td("—","var(--hint)")}
+    <td></td>${td("—","var(--hint)")}${td("—","var(--hint)")}${td("—","var(--hint)")}${td("—","var(--hint)")}${td("—","var(--hint)")}${td("—","var(--hint)")}${td("—","var(--hint)")}${td("—","var(--hint)")}
     ${td(n(sem.vF))}${td("—","var(--hint)")}${td("—","var(--hint)")}
-    ${TEM_A1?td(sem.vF>0&&sem.vA1?(sem.vA1/sem.vF*100).toFixed(1)+"%":(sem.vA1?n(sem.vA1)+" vnd":"—"),"var(--hint)"):""}
-    ${TEM_A2?td(sem.vF>0&&sem.vA2?(sem.vA2/sem.vF*100).toFixed(1)+"%":(sem.vA2?n(sem.vA2)+" vnd":"—"),"var(--hint)"):""}
     ${td(fBRL(sem.fat))}<td></td><td></td></tr>`:"";
   const rF=T.inv>0?T.fatF/T.inv:0, rT=T.inv>0?T.fat/T.inv:0;
   const totRow=`<tr style="background:var(--surf)">
     <td style="padding:10px 14px;color:var(--text-strong);font-weight:700;font-size:11px">Total</td><td></td>
     ${td("100%","var(--text-strong)",700)}${td("100%","var(--text-strong)",700)}
     ${td(fBRL(T.inv),"var(--text-strong)",700)}${td(n(T.up),"var(--text-strong)",700)}
-    ${td(pc(T.uv?T.up/T.uv*100:null))}${td("—","var(--hint)")}
+    ${td(pc(T.uv?T.up/T.uv*100:null))}${td(_vslRetCel(T,"1"))}${td(_vslRetCel(T,"p"))}${td(n(T.clicks),"var(--text-strong)",700)}
     ${td(n(T.vF),"var(--text-strong)",700)}${td(T.up?(T.vF/T.up*100).toFixed(2)+"%":"—","var(--text-strong)",700)}
-    ${td(T.up?(T.convV/T.up*100).toFixed(2)+"%":"—","var(--hint)")}
-    ${TEM_A1?td(T.vF?(T.vA1/T.vF*100).toFixed(1)+"%":"—","#f59e0b"):""}
-    ${TEM_A2?td(T.vF?(T.vA2/T.vF*100).toFixed(1)+"%":"—","#34d399"):""}
+    ${td(T.clicks?(T.vF/T.clicks*100).toFixed(1)+"%":"—","var(--text-strong)",700)}
     ${td(fBRL(T.fat),"var(--text-strong)",700)}${roasCell(rF)}${roasCell(rT,META_ROAS_FUNIL)}</tr>`;
   const UT=ups.reduce((t,r)=>{t.up+=r.up;return t;},{up:0});
   const vA1all=rows.reduce((s2,r)=>s2+r.vA1,0);
@@ -11092,9 +11128,9 @@ function renderVSL(){
     <div style="display:flex;align-items:center;gap:10px;margin:22px 0 8px"><span class="section-lbl" style="margin:0">Vídeo da ascensão (${esc(ASC1L)})</span></div>
     <div style="background:var(--card);border:1px solid var(--border);border-radius:14px;overflow:hidden;margin-bottom:20px"><div style="overflow-x:auto">
     <table style="width:100%;border-collapse:collapse;font-size:11px">
-      <thead><tr>${th("","Vídeo","left")}${th("","Plays únicos")}${th("","Engaj.")}${th("","Vendas "+esc(ASC1L))}${th("","Conversão")}</tr></thead>
-      <tbody>${ups.map(r=>`<tr style="border-bottom:1px solid var(--border)"><td style="padding:8px 14px"><div style="display:flex;align-items:center;gap:12px">${_vslThumb(r.pid,64)}<span style="background:var(--surf);border:1px solid var(--border-h);border-radius:6px;padding:2px 9px;font-size:10px;font-weight:600;color:var(--text);font-family:'JetBrains Mono',monospace">${esc(r.nome)}</span></div></td>${td(n(r.up))}${td(pc(r.eng))}${td("","var(--hint)")}${td("","var(--hint)")}</tr>`).join("")}
-      <tr style="background:var(--surf)"><td style="padding:10px 14px;color:var(--text-strong);font-weight:700;font-size:11px">Total</td>${td(n(UT.up),"var(--text-strong)",700)}${td("—","var(--hint)")}${td(n(vA1all),"var(--text-strong)",700)}${td(UT.up?(vA1all/UT.up*100).toFixed(2)+"%":"—","var(--text-strong)",700)}</tr>
+      <thead><tr>${th("","Vídeo","left")}${th("","Plays únicos")}${th("","Vendas "+esc(ASC1L))}${th("","Conversão")}</tr></thead>
+      <tbody>${ups.map(r=>`<tr style="border-bottom:1px solid var(--border)"><td style="padding:8px 14px"><div style="display:flex;align-items:center;gap:12px">${_vslThumb(r.pid,64)}<span style="background:var(--surf);border:1px solid var(--border-h);border-radius:6px;padding:2px 9px;font-size:10px;font-weight:600;color:var(--text);font-family:'JetBrains Mono',monospace">${esc(r.nome)}</span></div></td>${td(n(r.up))}${td("","var(--hint)")}${td("","var(--hint)")}</tr>`).join("")}
+      <tr style="background:var(--surf)"><td style="padding:10px 14px;color:var(--text-strong);font-weight:700;font-size:11px">Total</td>${td(n(UT.up),"var(--text-strong)",700)}${td(n(vA1all),"var(--text-strong)",700)}${td(UT.up?(vA1all/UT.up*100).toFixed(2)+"%":"—","var(--text-strong)",700)}</tr>
       </tbody></table></div></div>`:"";
   const semVT=!(S.vturbRows||[]).length;
   el.innerHTML=`
@@ -11114,18 +11150,18 @@ function renderVSL(){
       <table style="width:100%;border-collapse:collapse;font-size:11px">
         <thead><tr>
           ${th("","Vídeo","left")}${th("","Status","center")}${th("shHoje","% Tráfego hoje")}${th("shPer","% Tráfego período")}
-          ${th("inv","Investimento")}${th("up","Plays únicos")}${th("playRate","Play rate")}${th("eng","Engaj.")}
-          ${th("vF","Vendas")}${th("conv","Conversão")}${th("convVt","Conv. VTurb")}
-          ${TEM_A1?th("tA1","TR "+esc(ASC1L)):""}${TEM_A2?th("tA2","TR "+esc(ASC2L)):""}
+          ${th("inv","Investimento")}${th("up","Plays únicos")}${th("playRate","Play rate")}${th("ret1","Retenção 1º min")}${th("retP","Retenção até o pitch")}${th("clicks","Cliques no botão")}
+          ${th("vF","Vendas")}${th("conv","Conversão")}${th("convCl","Conv. sobre cliques")}
           ${th("fat","Faturamento")}${th("roasF","ROAS do front")}${th("roasT","ROAS total")}
         </tr></thead>
-        <tbody>${vsl.map(linha).join("")||`<tr><td colspan="${NCOLS}" style="padding:24px;text-align:center;color:var(--hint);font-size:12px">Sem dados no período</td></tr>`}${semRow}${totRow}</tbody>
+        <tbody>${vsl.map(linha).join("")||`<tr><td colspan="16" style="padding:24px;text-align:center;color:var(--hint);font-size:12px">Sem dados no período</td></tr>`}${semRow}${totRow}</tbody>
       </table>
       </div>
     </div>
     <div style="color:var(--hint);font-size:10.5px;line-height:1.6;margin-bottom:8px">
-      Conversão = vendas do ${esc(FUNIL_PRODUTOS[0].label)} (planilha) ÷ plays únicos (VTurb); "Conv. VTurb" é a conta da própria VTurb.${TEM_A1?" As vendas do "+esc(ASC1L)+" entram no vídeo da 1ª compra do front daquela pessoa.":""}
+      Conversão = vendas do ${esc(FUNIL_PRODUTOS[0].label)} (planilha) ÷ plays únicos (VTurb). Conv. sobre cliques = as mesmas vendas ÷ cliques no botão da VSL (VTurb); no total entram também as vendas sem código.${TEM_A1?" As vendas do "+esc(ASC1L)+" entram no vídeo da 1ª compra do front daquela pessoa.":""}
       Investimento por vídeo = gasto do dia no Meta × % dos plays únicos daquele vídeo no dia. "Maior conversão" só entre vídeos com ${VSL_MIN_PLAYS}+ plays únicos.
+      <br>${_vslRetNota()}
     </div>
     ${upsTbl}
     <p class="foot">Plays: VTurb (fuso Cidade do México) até ${ult?fDateBR(ult):"—"}${ultAt?" · atualizado em "+fDateBR(ultAt):""} · Vendas: Hotmart · Investimento: Meta</p>`;
@@ -18134,6 +18170,7 @@ const SHEET_WHOP_CERO     = "Vendas Whop - Cero";   // upsell Cero via Whop
 const SHEET_WHOP_AUTO     = "Vendas Whop - Automatizado"; // webhook checkoutbuilder (múlt. produtos)             // nova plataforma (USD, sem OB)
 const SHEET_KIT_HOTMART   = "Vendas hotmart - Kit 365";   // Kit Orden 365 (upsell 1) agora vendido via Hotmart
 const SHEET_VTURB         = "Base VTurb - Reto";                // aba VSL: números da VTurb por dia × vídeo
+const SHEET_VTURB_RET = "Base VTurb - retenção - Reto";  // retenção no 1º minuto e até o pitch, por vídeo e intervalo de datas
 const SHEET_VTURB_VID     = "Base VTurb - vídeos - Reto";       // aba VSL: lista de vídeos (nome, pasta, teste A/B, tipo)
 const SHEET_ID_BR         = "18ELlonLKzH7hxov92k5YggvKMT-Z5V9nMTC9atdnHis"; // outra planilha (webhook Whop da B Ready) que também recebe vendas do Reto
 const SHEET_WHOP_BR       = "Base vendas - Whop - automatizado";
@@ -19386,8 +19423,8 @@ async function loadData(force=false){
   // Tenta buscar do Google Sheets; cada aba falha de forma independente
   const _empty={values:[]};
   const _fetchSafe=(tab,col,ps,sid)=>fetchSheetPaged(tab,col,ps,sid||SHEET_ID).catch(e=>{console.warn(`[sheets] Aba "${tab}" indisponível:`,e.message);return _empty;});
-  let ceroVslJ, mj, retoJ, ceroJ, mapaJ, mapaAscJ, segJ, aquecSegJ, whopRetoJ, whopCeroJ, whopAutoJ, kitHotJ, vturbJ, vturbVidJ, whopBrJ;
-  [ceroVslJ, mj, retoJ, ceroJ, mapaJ, mapaAscJ, segJ, aquecSegJ, whopRetoJ, whopCeroJ, whopAutoJ, kitHotJ, vturbJ, vturbVidJ, whopBrJ] = await Promise.all([
+  let ceroVslJ, mj, retoJ, ceroJ, mapaJ, mapaAscJ, segJ, aquecSegJ, whopRetoJ, whopCeroJ, whopAutoJ, kitHotJ, vturbJ, vturbVidJ, vturbRetJ, whopBrJ;
+  [ceroVslJ, mj, retoJ, ceroJ, mapaJ, mapaAscJ, segJ, aquecSegJ, whopRetoJ, whopCeroJ, whopAutoJ, kitHotJ, vturbJ, vturbVidJ, vturbRetJ, whopBrJ] = await Promise.all([
     _fetchSafe(SHEET_CERO_VSL_WEB,"Z",5000),
     _fetchSafe(SHEET_META,"V",5000),
     _fetchSafe(SHEET_RETO,"Z",5000),
@@ -19402,6 +19439,7 @@ async function loadData(force=false){
     _fetchSafe(SHEET_KIT_HOTMART,"BG",5000),
     _fetchSafe(SHEET_VTURB,"M",5000),
     _fetchSafe(SHEET_VTURB_VID,"F",1000),
+    _fetchSafe(SHEET_VTURB_RET,"J",1000),
     _fetchSafe(SHEET_WHOP_BR,"V",5000,SHEET_ID_BR),
   ]);
   console.log("[sheets] Meta:",mj.values.length-1,"linhas | Reto:",retoJ.values.length-1,"| Cero:",ceroJ.values.length-1,"| Mapa:",mapaJ.values.length-1,"| Whop Reto:",whopRetoJ.values.length-1,"| Whop Cero:",whopCeroJ.values.length-1,"| Whop Auto:",whopAutoJ.values.length-1);
@@ -19719,6 +19757,7 @@ async function loadData(force=false){
         const pid=String(row[0]||"").trim().toLowerCase(); if(!pid) continue;
         _vid[pid]={nome:String(row[1]||"").trim(),pasta:String(row[2]||"").trim(),teste:String(row[3]||"").trim(),criado:String(row[4]||"").trim(),tipo:String(row[5]||"vsl").trim().toLowerCase()};
       }
+      S.vturbRet=_vslRetParse(vturbRetJ);
       S.vturb=_vt; S.vturbVid=_vid; S.vturbUpd=_vtUpd||(_vt.length?_vt[_vt.length-1].dia:"");
       // vídeo por comprador+dia, olhando TODAS as linhas antes da deduplicação (a que tiver código vale)
       const _vByKey=new Map();
@@ -20217,6 +20256,37 @@ function vslSortBy(col){
   if(_vslSort.col===col) _vslSort.dir=_vslSort.dir==="asc"?"desc":"asc"; else {_vslSort.col=col;_vslSort.dir="desc";}
   renderVSL();
 }
+// Retenção: a VTurb não entrega por dia, só por intervalo. Cada linha da aba é um
+// intervalo medido de um vídeo; o dia usa o intervalo mais recente que o contém,
+// e o período pondera pelos plays únicos do dia. Dia sem medição não entra na média.
+function _vslRetParse(j){
+  const n=v=>{const t=String(v==null?"":v).trim(); if(!t) return null; const x=parseFloat(t.replace(/\./g,"").replace(",",".")); return isNaN(x)?null:x;};
+  return ((j&&j.values)||[]).slice(1).filter(l=>/^\d{4}-\d\d-\d\d$/.test(l[0]||"")&&l[2]).map(l=>({
+    ini:l[0], fim:l[1], pid:String(l[2]).trim().toLowerCase(), r1:n(l[4]), rp:n(l[7]), semPitch:/^n/i.test(l[8]||"")}));
+}
+function _vslRetSoma(r,pid,dia,up){
+  let b=null;
+  for(const x of (S.vturbRet||[])) if(x.pid===pid&&x.ini<=dia&&x.fim>=dia&&(!b||x.ini>b.ini)) b=x;
+  if(!b||!(up>0)) return;
+  if(b.r1!==null){ r.r1W+=b.r1*up; r.r1P+=up; }
+  if(b.rp!==null){ r.rpW+=b.rp*up; r.rpP+=up; }
+  if(b.semPitch) r.semPitch=true;
+  if(!r.retDe||b.ini<r.retDe) r.retDe=b.ini;
+  if(!r.retAte||b.fim>r.retAte) r.retAte=b.fim;
+}
+const _vslRet1=r=>r.r1P>0?r.r1W/r.r1P:null;
+const _vslRetP=r=>r.rpP>0?r.rpW/r.rpP:null;
+function _vslRetCel(r,qual){
+  const v=qual==="p"?_vslRetP(r):_vslRet1(r);
+  const quando=r.retDe?`Medido de ${fDateBR(r.retDe)} a ${fDateBR(r.retAte)}`:"Sem medição da VTurb no período";
+  if(v===null&&qual==="p"&&r.semPitch) return `<span title="O segundo do pitch não está configurado neste vídeo na VTurb" style="color:var(--hint);font-size:10px">sem pitch</span>`;
+  return `<span title="${quando}"${v===null?' style="color:var(--hint)"':""}>${v===null?"—":v.toFixed(1)+"%"}</span>`;
+}
+function _vslRetNota(){
+  const R=S.vturbRet||[]; if(!R.length) return "";
+  const de=R.reduce((a,x)=>x.ini<a?x.ini:a,R[0].ini), ate=R.reduce((a,x)=>x.fim>a?x.fim:a,R[0].fim);
+  return `Retenção = parte de quem deu play e ainda assistia no segundo 60 (celular) e no momento do pitch; é a média de cada vídeo de ${fDateBR(de)} a ${fDateBR(ate)}, então um dia isolado mostra essa mesma média. "—" = sem medição; "sem pitch" = segundo do pitch não configurado na VTurb.`;
+}
 function _vslAgg(){
   const s=S.startDate||"0000-00-00", e=S.endDate||"9999-99-99";
   const vid=S.vturbVid||{}, vt=S.vturb||[];
@@ -20225,7 +20295,7 @@ function _vslAgg(){
   let last=""; for(const x of vt) if(x.dia>last) last=x.dia;
   const dayTot={};
   for(const x of vt) if(isVsl(x.pid)) dayTot[x.dia]=(dayTot[x.dia]||0)+x.up;
-  const mk=pid=>({pid,views:0,uv:0,plays:0,up:0,engW:0,fin:0,clicks:0,convV:0,revV:0,inv:0,upHoje:0,vendas:0,fatFront:0,fatUp:0,ups:{}});
+  const mk=pid=>({pid,views:0,uv:0,plays:0,up:0,r1W:0,r1P:0,rpW:0,rpP:0,fin:0,clicks:0,convV:0,revV:0,inv:0,upHoje:0,vendas:0,fatFront:0,fatUp:0,ups:{}});
   const P={};
   const get=pid=>P[pid]||(P[pid]=mk(pid));
   for(const x of vt){
@@ -20233,7 +20303,7 @@ function _vslAgg(){
     if(x.dia===last&&vsl) get(x.pid).upHoje+=x.up;
     if(x.dia<s||x.dia>e) continue;
     const p=get(x.pid);
-    p.views+=x.views; p.uv+=x.uv; p.plays+=x.plays; p.up+=x.up; p.engW+=x.eng*x.up; p.fin+=x.fin; p.clicks+=x.clicks; p.convV+=x.convV; p.revV+=x.revV;
+    p.views+=x.views; p.uv+=x.uv; p.plays+=x.plays; p.up+=x.up; _vslRetSoma(p,x.pid,x.dia,x.up); p.fin+=x.fin; p.clicks+=x.clicks; p.convV+=x.convV; p.revV+=x.revV;
     if(vsl){
       const tot=dayTot[x.dia]||0, sp=(S.meta&&S.meta[x.dia]&&S.meta[x.dia].spend)||0;
       if(tot>0) p.inv+=sp*x.up/tot;   // gasto do dia dividido pela fatia de plays únicos de cada vídeo
@@ -20251,7 +20321,7 @@ function _vslAgg(){
   const upRows=Object.values(P).filter(p=>isUp(p.pid)&&p.up>0);
   const tot=mk("__tot__");
   for(const p of [...rows,sem]){
-    tot.up+=p.up; tot.uv+=p.uv; tot.engW+=p.engW; tot.convV+=p.convV; tot.inv+=p.inv; tot.vendas+=p.vendas; tot.fatFront+=p.fatFront; tot.fatUp+=p.fatUp;
+    tot.up+=p.up; tot.uv+=p.uv; tot.clicks+=p.clicks; for(const k of ["r1W","r1P","rpW","rpP"]) tot[k]+=p[k]; tot.inv+=p.inv; tot.vendas+=p.vendas; tot.fatFront+=p.fatFront; tot.fatUp+=p.fatUp;
     for(const k in p.ups){ const u=tot.ups[k]||(tot.ups[k]={n:0,val:0}); u.n+=p.ups[k].n; u.val+=p.ups[k].val; }
   }
   const upHojeTot=rows.reduce((a,p)=>a+p.upHoje,0);
@@ -20263,19 +20333,16 @@ function renderVSL(){
   const _e=t=>String(t==null?"":t).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
   const A=_vslAgg();
   const {rows,upRows,sem,tot,metaTotal,last,upHojeTot,vid}=A;
-  const upLbl=["Kit Orden 365","Cero","Mapa del Inversor"];
   const m=(p)=>{
     const playRate=p.uv>0?p.up/p.uv*100:0;
-    const eng=p.up>0?p.engW/p.up:0;
     const conv=p.up>0?p.vendas/p.up*100:0;
-    const convV=p.up>0?p.convV/p.up*100:0;
+    const convCl=p.clicks>0?p.vendas/p.clicks*100:null;
     const roasF=p.inv>0?p.fatFront/p.inv:0, roasT=p.inv>0?(p.fatFront+p.fatUp)/p.inv:0;
-    const tr=n=>p.vendas>0?((p.ups[n]?p.ups[n].n:0)/p.vendas*100):0;
-    return {playRate,eng,conv,convV,roasF,roasT,fat:p.fatFront+p.fatUp,tr0:tr(upLbl[0]),tr1:tr(upLbl[1]),tr2:tr(upLbl[2]),
+    return {playRate,conv,convCl,roasF,roasT,fat:p.fatFront+p.fatUp,
             pctP:tot.up>0?p.up/tot.up*100:0,pctH:upHojeTot>0?p.upHoje/upHojeTot*100:0,nome:(vid[p.pid]&&vid[p.pid].nome)||p.pid};
   };
   const dec=rows.map(p=>({p,x:m(p)}));
-  const keyOf={up:r=>r.p.up,hoje:r=>r.x.pctH,per:r=>r.x.pctP,inv:r=>r.p.inv,pr:r=>r.x.playRate,eng:r=>r.x.eng,vendas:r=>r.p.vendas,conv:r=>r.x.conv,convV:r=>r.x.convV,tr0:r=>r.x.tr0,tr1:r=>r.x.tr1,tr2:r=>r.x.tr2,fat:r=>r.x.fat,roasF:r=>r.x.roasF,roasT:r=>r.x.roasT,nome:r=>r.x.nome};
+  const keyOf={up:r=>r.p.up,hoje:r=>r.x.pctH,per:r=>r.x.pctP,inv:r=>r.p.inv,pr:r=>r.x.playRate,ret1:r=>_vslRet1(r.p)??-1,retP:r=>_vslRetP(r.p)??-1,clicks:r=>r.p.clicks,vendas:r=>r.p.vendas,conv:r=>r.x.conv,convCl:r=>r.x.convCl??-1,fat:r=>r.x.fat,roasF:r=>r.x.roasF,roasT:r=>r.x.roasT,nome:r=>r.x.nome};
   const kf=keyOf[_vslSort.col]||keyOf.up;
   dec.sort((a,b)=>{const va=kf(a),vb=kf(b); const c=typeof va==="string"?va.localeCompare(vb):va-vb; return _vslSort.dir==="asc"?c:-c;});
   const semM=m(sem), totM=m(tot);
@@ -20297,30 +20364,27 @@ function renderVSL(){
       <td style="${td};text-align:center"><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${ativo?"#34d399":"#f87171"}" title="${ativo?"recebeu plays no último dia":"sem plays no último dia"}"></span></td>
       <td style="${td}">${f1(x.pctH)}</td><td style="${td}">${f1(x.pctP)}</td>
       <td style="${td}">${fBRL(p.inv)}</td><td style="${td}">${nf(p.up)}</td>
-      <td style="${td}">${f1(x.playRate)}</td><td style="${td}">${f1(x.eng)}</td>
-      <td style="${td};font-weight:700">${nf(p.vendas)}</td><td style="${td};font-weight:700;color:#34d399">${f2(x.conv)}</td><td style="${td};color:var(--hint)">${f2(x.convV)}</td>
-      <td style="${td}">${f1(x.tr0)}</td><td style="${td}">${f1(x.tr1)}</td><td style="${td}">${f1(x.tr2)}</td>
+      <td style="${td}">${f1(x.playRate)}</td><td style="${td}">${_vslRetCel(p,"1")}</td><td style="${td}">${_vslRetCel(p,"p")}</td><td style="${td}">${p.up>0?nf(p.clicks):"—"}</td>
+      <td style="${td};font-weight:700">${nf(p.vendas)}</td><td style="${td};font-weight:700;color:#34d399">${f2(x.conv)}</td><td style="${td};font-weight:700">${x.convCl===null?"—":f1(x.convCl)}</td>
       <td style="${td}">${fBRL(x.fat)}</td><td style="${td}">${fx(x.roasF)}</td><td style="${td};font-weight:700">${fx(x.roasT)}</td>
     </tr>`;
   };
   const semRow=`<tr style="background:rgba(255,255,255,.03)">
       <td style="${td}"></td><td style="${td};text-align:left;font-weight:600;color:var(--hint)">Sem código<div style="font-size:9px;font-weight:400;margin-top:2px">vendas sem vídeo identificado (${semPct.toFixed(0)}% das vendas)</div></td><td style="${td}"></td>
-      <td style="${td}">—</td><td style="${td}">—</td><td style="${td}">—</td><td style="${td}">—</td><td style="${td}">—</td><td style="${td}">—</td>
+      <td style="${td}">—</td><td style="${td}">—</td><td style="${td}">—</td><td style="${td}">—</td><td style="${td}">—</td><td style="${td}">—</td><td style="${td}">—</td><td style="${td}">—</td>
       <td style="${td};font-weight:700">${nf(sem.vendas)}</td><td style="${td}">—</td><td style="${td}">—</td>
-      <td style="${td}">${f1(semM.tr0)}</td><td style="${td}">${f1(semM.tr1)}</td><td style="${td}">${f1(semM.tr2)}</td>
       <td style="${td}">${fBRL(semM.fat)}</td><td style="${td}">—</td><td style="${td}">—</td></tr>`;
   const totRow=`<tr style="background:rgba(59,130,246,.07);font-weight:700">
       <td style="${td}"></td><td style="${td};text-align:left">Total (inclui sem código)</td><td style="${td}"></td>
       <td style="${td}">100%</td><td style="${td}">100%</td><td style="${td}">${fBRL(tot.inv)}</td><td style="${td}">${nf(tot.up)}</td>
-      <td style="${td}">${f1(totM.playRate)}</td><td style="${td}">${f1(totM.eng)}</td>
-      <td style="${td}">${nf(tot.vendas)}</td><td style="${td};color:#34d399">${f2(totM.conv)}</td><td style="${td};color:var(--hint)">${f2(totM.convV)}</td>
-      <td style="${td}">${f1(totM.tr0)}</td><td style="${td}">${f1(totM.tr1)}</td><td style="${td}">${f1(totM.tr2)}</td>
+      <td style="${td}">${f1(totM.playRate)}</td><td style="${td}">${_vslRetCel(tot,"1")}</td><td style="${td}">${_vslRetCel(tot,"p")}</td><td style="${td}">${nf(tot.clicks)}</td>
+      <td style="${td}">${nf(tot.vendas)}</td><td style="${td};color:#34d399">${f2(totM.conv)}</td><td style="${td}">${totM.convCl===null?"—":f1(totM.convCl)}</td>
       <td style="${td}">${fBRL(totM.fat)}</td><td style="${td}">${fx(totM.roasF)}</td><td style="${td}">${fx(totM.roasT)}</td></tr>`;
   const upTable=upRows.length?`
     <div class="section-lbl">Vídeos de upsell / downsell</div>
     <div style="background:var(--card);border:1px solid var(--border);border-radius:14px;overflow:auto;margin-bottom:20px">
-      <table style="width:100%;border-collapse:collapse;font-size:11px"><thead><tr>${thp("","left")}${thp("Vídeo","left")}${thp("Plays únicos")}${thp("Play rate")}${thp("Engaj.")}${thp("Cliques")}${thp("Vendas VTurb")}${thp("Conv. VTurb")}</tr></thead><tbody>
-      ${upRows.sort((a,b)=>b.up-a.up).map(p=>{const v=vid[p.pid]||{};return `<tr><td style="${td};text-align:left">${thumb(p.pid)}</td><td style="${td};text-align:left;white-space:normal"><div style="font-weight:600;color:var(--text-strong)">${_e(v.nome||p.pid)}</div><div style="font-size:9px;color:var(--hint);margin-top:2px">${_e((v.pasta||"").split(" / ").slice(-1)[0])}</div></td><td style="${td}">${nf(p.up)}</td><td style="${td}">${f1(p.uv>0?p.up/p.uv*100:0)}</td><td style="${td}">${f1(p.up>0?p.engW/p.up:0)}</td><td style="${td}">${nf(p.clicks)}</td><td style="${td}">${nf(p.convV)}</td><td style="${td}">${f2(p.up>0?p.convV/p.up*100:0)}</td></tr>`;}).join("")}
+      <table style="width:100%;border-collapse:collapse;font-size:11px"><thead><tr>${thp("","left")}${thp("Vídeo","left")}${thp("Plays únicos")}${thp("Play rate")}${thp("Cliques")}${thp("Vendas VTurb")}</tr></thead><tbody>
+      ${upRows.sort((a,b)=>b.up-a.up).map(p=>{const v=vid[p.pid]||{};return `<tr><td style="${td};text-align:left">${thumb(p.pid)}</td><td style="${td};text-align:left;white-space:normal"><div style="font-weight:600;color:var(--text-strong)">${_e(v.nome||p.pid)}</div><div style="font-size:9px;color:var(--hint);margin-top:2px">${_e((v.pasta||"").split(" / ").slice(-1)[0])}</div></td><td style="${td}">${nf(p.up)}</td><td style="${td}">${f1(p.uv>0?p.up/p.uv*100:0)}</td><td style="${td}">${nf(p.clicks)}</td><td style="${td}">${nf(p.convV)}</td></tr>`;}).join("")}
       </tbody></table></div>`:"";
   el.innerHTML=`
     <div class="hdr" style="margin-bottom:6px">
@@ -20335,17 +20399,17 @@ function renderVSL(){
       <div class="kc"><div class="kc-lbl">Investimento (Meta)</div><div class="kc-val" style="font-size:18px">${fBRL(metaTotal)}</div><div class="kc-sub">${fBRL(tot.inv)} distribuído nos vídeos</div></div>
       <div class="kc"><div class="kc-lbl">Plays únicos (VSLs)</div><div class="kc-val" style="font-size:18px">${nf(tot.up)}</div></div>
       <div class="kc"><div class="kc-lbl">Vendas Reto</div><div class="kc-val" style="font-size:18px">${nf(tot.vendas)}</div><div class="kc-sub">${nf(sem.vendas)} sem código</div></div>
-      <div class="kc"><div class="kc-lbl">Conversão</div><div class="kc-val" style="font-size:18px;color:#34d399">${f2(totM.conv)}</div><div class="kc-sub">VTurb: ${f2(totM.convV)}</div></div>
+      <div class="kc"><div class="kc-lbl">Conversão</div><div class="kc-val" style="font-size:18px;color:#34d399">${f2(totM.conv)}</div><div class="kc-sub">${totM.convCl===null?"—":f1(totM.convCl)} sobre cliques no botão</div></div>
       <div class="kc"><div class="kc-lbl">ROAS total</div><div class="kc-val" style="font-size:18px">${fx(totM.roasT)}</div><div class="kc-sub">front ${fx(totM.roasF)}</div></div>
       <div class="kc"><div class="kc-lbl">Maior conversão</div><div class="kc-val" style="font-size:14px;line-height:1.3">${best?_e(best.x.nome):"—"}</div><div class="kc-sub">${best?f2(best.x.conv)+" · "+nf(best.p.up)+" plays":"mín. 500 plays únicos"}</div></div>
     </div>
     <div class="section-lbl">VSLs (vídeos de front)</div>
     <div style="background:var(--card);border:1px solid var(--border);border-radius:14px;overflow:auto;margin-bottom:8px">
       <table style="width:100%;border-collapse:collapse;font-size:11px"><thead><tr>
-        ${thp("","left")}${th("Vídeo","nome","left")}${thp("Status","center")}${th("% tráfego hoje","hoje")}${th("% tráfego período","per")}${th("Investimento","inv")}${th("Plays únicos","up")}${th("Play rate","pr")}${th("Engaj.","eng")}${th("Vendas","vendas")}${th("Conversão","conv")}${th("Conv. VTurb","convV")}${th("TR Kit Orden","tr0")}${th("TR Cero","tr1")}${th("TR Mapa","tr2")}${th("Faturamento","fat")}${th("ROAS front","roasF")}${th("ROAS total","roasT")}
+        ${thp("","left")}${th("Vídeo","nome","left")}${thp("Status","center")}${th("% tráfego hoje","hoje")}${th("% tráfego período","per")}${th("Investimento","inv")}${th("Plays únicos","up")}${th("Play rate","pr")}${th("Retenção 1º min","ret1")}${th("Retenção até o pitch","retP")}${th("Cliques no botão","clicks")}${th("Vendas","vendas")}${th("Conversão","conv")}${th("Conv. sobre cliques","convCl")}${th("Faturamento","fat")}${th("ROAS front","roasF")}${th("ROAS total","roasT")}
       </tr></thead><tbody>${dec.map(rowHtml).join("")}${semRow}${totRow}</tbody></table>
     </div>
-    <div style="font-size:10px;color:var(--hint);margin-bottom:22px;line-height:1.5">Investimento é uma estimativa: o gasto do Meta de cada dia é dividido pela fatia de plays únicos de cada vídeo no dia. Upsells herdam o vídeo da primeira compra do Reto da mesma pessoa (e-mail ou telefone). “Maior conversão” só considera vídeos com 500+ plays únicos. Dia = fuso do México (UTC-6).</div>
+    <div style="font-size:10px;color:var(--hint);margin-bottom:22px;line-height:1.5">Conversão = vendas do Reto ÷ plays únicos. Conv. sobre cliques = as mesmas vendas ÷ cliques no botão da VSL (VTurb); no total entram também as vendas sem código. Investimento é uma estimativa: o gasto do Meta de cada dia é dividido pela fatia de plays únicos de cada vídeo no dia. Upsells herdam o vídeo da primeira compra do Reto da mesma pessoa (e-mail ou telefone). “Maior conversão” só considera vídeos com 500+ plays únicos. Dia = fuso do México (UTC-6).<br>${_vslRetNota()}</div>
     ${upTable}`;
 }
 
@@ -21025,6 +21089,11 @@ function renderTrafego(){
   const p3Daily=getDailyT(p3Start,p3End);
   const p3Tot=getTotalsT(p3Daily);
 
+  // Período selecionado: acompanha o filtro de data; taxas e custos saem dos totais do período
+  const selDaily=getDailyT(S.startDate||"0000-00-00",S.endDate||"9999-12-31");
+  const selDe =S.startDate||(selDaily[0]||{}).date||today;
+  const selAte=S.endDate||(selDaily[selDaily.length-1]||{}).date||today;
+
   const daily=getDailyT(S.startDate,S.endDate);
 
   // Definição das métricas: key, label, fmtFn, metaVal, higher, rawKey (para statusColor)
@@ -21108,6 +21177,11 @@ function renderTrafego(){
     </div>
     ${S.error?`<div class="err">⚠️ ${S.error}</div>`:""}
     ${retoTempFilterBar()}
+    ${isFeo?"":`<div class="section-lbl">Período selecionado — ${fDateBR(selDe)}${selDe!==selAte?" a "+fDateBR(selAte):""}</div>
+    <div style="display:grid;grid-template-columns:repeat(8,1fr);gap:10px;margin-bottom:16px">
+      ${metricsRow(getTotalsT(selDaily))}
+    </div>
+    `}
     <div class="section-lbl">Hoje — ${fDateBR(today)}</div>
     <div style="display:grid;grid-template-columns:repeat(8,1fr);gap:10px;margin-bottom:16px">
       ${metricsRow(todayM)}
