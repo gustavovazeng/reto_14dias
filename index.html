@@ -7021,7 +7021,7 @@ const shortLbl = p => (p&&p.label||"").split(" ")[0];
 const CACHE_KEY="dash_cero_v1";
 
 // Metas aba Principal
-const META_CPV=29, META_ROAS=1.20, META_TICKET=38;   // meta CPV $29 = ticket do front ÷ 1,20 (25/12)
+const META_CPV=29, META_ROAS=1.20, META_ROAS_FUNIL=1.50, META_TICKET=38;   // meta CPV $29 = ticket do front ÷ 1,20 (25/12); META_ROAS = front, META_ROAS_FUNIL = funil (29/12)
 const TAXA_IMPOSTO=1.0;
 
 // Metas aba Tráfego
@@ -8622,7 +8622,7 @@ function renderPrincipal(){
   const pfat=_fdP?(_fdP.totalFat||0):0;
   const proas=_fdP?(_fdP.roas||0):0;
   const plucro=_fdP?(_fdP.lucro||0):0;
-  const proasC=isFeo?"var(--text-strong)":statusColor(proas,META_ROAS,true);
+  const proasC=isFeo?"var(--text-strong)":statusColor(proas,META_ROAS_FUNIL,true);
   const plucroC=plucro>=0?"var(--green)":"var(--red)";
 
   el.innerHTML=`
@@ -8643,7 +8643,7 @@ function renderPrincipal(){
     </div>
     <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:13px;margin-bottom:16px">
       ${kpiCard("Faturamento do funil",fBRL(pfat),FUNIL_ATIVO.map(p=>p.label).join(" + "),"var(--text-strong)")}
-      ${kpiCard("ROAS do funil",proas.toFixed(2)+"x","meta "+META_ROAS.toFixed(2)+"x",proasC,false,isFeo?null:META_ROAS,isFeo?null:true)}
+      ${kpiCard("ROAS do funil",proas.toFixed(2)+"x","meta "+(isFeo?META_ROAS:META_ROAS_FUNIL).toFixed(2)+"x",proasC,false,isFeo?null:META_ROAS_FUNIL,isFeo?null:true)}
       ${kpiCard("Lucro bruto do funil",fBRL(plucro),"fat. – invest. – taxas",plucroC)}
     </div>
     <div class="cc" style="margin-bottom:12px;position:relative">
@@ -9373,7 +9373,7 @@ function renderAnuncios(){
           <td style="padding:9px 14px;text-align:right;font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--text)">${s.qtd||"—"}</td>
           <td style="padding:9px 14px;text-align:right;font-family:'JetBrains Mono',monospace;font-size:11px;color:${s.qtd>0?sc(cpv,META_CPV,false):"var(--hint)"}">${s.qtd>0?fBRL(cpv):"—"}</td>
           <td style="padding:9px 14px;text-align:right;font-family:'JetBrains Mono',monospace;font-size:11px;color:${s.qtd>0?sc(roas,META_ROAS,true):"var(--hint)"}">${s.qtd>0?roas.toFixed(2)+"x":"—"}</td>
-          ${TEM_ASC?`<td style="padding:9px 14px;text-align:right;font-family:'JetBrains Mono',monospace;font-size:11px;color:${s.qtd>0?sc(roasTotal,META_ROAS,true):"var(--hint)"};font-weight:600">${s.qtd>0?roasTotal.toFixed(2)+"x":"—"}</td>`:""}
+          ${TEM_ASC?`<td style="padding:9px 14px;text-align:right;font-family:'JetBrains Mono',monospace;font-size:11px;color:${s.qtd>0?sc(roasTotal,META_ROAS_FUNIL,true):"var(--hint)"};font-weight:600">${s.qtd>0?roasTotal.toFixed(2)+"x":"—"}</td>`:""}
           <td style="padding:9px 14px;text-align:right;font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--text)">${(s.ic||0)>0?fBRL(s.spend/(s.ic||1)):"—"}</td>
           <td style="padding:9px 14px;text-align:right;font-family:'JetBrains Mono',monospace;font-size:11px;color:${sc(ctr,METAS_T.ctr.val,true)}">${fPct(ctr)}</td>
           <td style="padding:9px 14px;text-align:right;font-family:'JetBrains Mono',monospace;font-size:11px;color:${sc(cpm,METAS_T.cpm.val,false)}">${fBRL(cpm)}</td>
@@ -9465,7 +9465,7 @@ function renderAnuncios(){
               ${!isFeo&&ASC2?`<td style="padding:10px 14px;text-align:right;font-family:'JetBrains Mono',monospace;color:${r.trMapa>0?"#34d399":"var(--hint)"}">${r.trMapa>0?r.trMapa.toFixed(1)+"%":"—"}</td>`:""}
               <td style="padding:10px 14px;text-align:right;font-family:'JetBrains Mono',monospace;color:${sc(r.cpv,isFeo?getCpvMetaFromCamp(r.campName):META_CPV,false)}">${r.qtd>0?fBRL(r.cpv):"—"}</td>
               <td style="padding:10px 14px;text-align:right;font-family:'JetBrains Mono',monospace;color:${r.qtd>0?sc(r.roas,isFeo?null:META_ROAS,true):"var(--hint)"}">${r.qtd>0?r.roas.toFixed(2)+"x":"—"}</td>
-              ${TEM_ASC?`<td style="padding:10px 14px;text-align:right;font-family:'JetBrains Mono',monospace;color:${r.qtd>0?sc(r.roasTotal,isFeo?null:META_ROAS,true):"var(--hint)"};font-weight:600">${r.qtd>0?r.roasTotal.toFixed(2)+"x":"—"}</td>`:""}
+              ${TEM_ASC?`<td style="padding:10px 14px;text-align:right;font-family:'JetBrains Mono',monospace;color:${r.qtd>0?sc(r.roasTotal,isFeo?null:META_ROAS_FUNIL,true):"var(--hint)"};font-weight:600">${r.qtd>0?r.roasTotal.toFixed(2)+"x":"—"}</td>`:""}
               <td style="padding:10px 14px;text-align:right;font-family:'JetBrains Mono',monospace;color:var(--text)">${r.ic>0?fBRL(r.cpic):"—"}</td>
               <td style="padding:10px 14px;text-align:right;font-family:'JetBrains Mono',monospace;color:${sc(r.ctr,isFeo?null:METAS_T.ctr.val,true)}">${fPct(r.ctr)}</td>
               <td style="padding:10px 14px;text-align:right;font-family:'JetBrains Mono',monospace;color:${sc(r.cpm,isFeo?null:METAS_T.cpm.val,false)}">${fBRL(r.cpm)}</td>
@@ -9517,7 +9517,7 @@ function renderAnuncios(){
           <div style="background:var(--card);border-radius:8px;padding:10px 12px"><div style="font-size:10px;color:var(--hint);margin-bottom:3px">Vendas</div><div style="font-size:13px;font-weight:700;color:var(--text-strong)">${pQtd}</div></div>
           <div style="background:var(--card);border-radius:8px;padding:10px 12px;border:1px solid ${pCpv>0?sb(pCpv,isFeo?null:META_CPV,false):"var(--border)"}"><div style="font-size:10px;color:var(--hint);margin-bottom:3px">Custo/Venda</div><div style="font-size:13px;font-weight:700;color:${pCpv>0?sc(pCpv,isFeo?null:META_CPV,false):"var(--hint)"};font-family:'JetBrains Mono',monospace">${pQtd>0?fBRL(pCpv):"—"}</div></div>
           <div style="background:var(--card);border-radius:8px;padding:10px 12px;border:1px solid ${pRoas>0?sb(pRoas,isFeo?null:META_ROAS,true):"var(--border)"}"><div style="font-size:10px;color:var(--hint);margin-bottom:3px">ROAS do front</div><div style="font-size:13px;font-weight:700;color:${pRoas>0?sc(pRoas,isFeo?null:META_ROAS,true):"var(--hint)"}">${pRoas>0?pRoas.toFixed(2)+"x":"—"}</div></div>
-          ${TEM_ASC?`<div style="background:var(--card);border-radius:8px;padding:10px 12px;border:1px solid ${pRoasTotal>0?sb(pRoasTotal,isFeo?null:META_ROAS,true):"var(--border)"}"><div style="font-size:10px;color:var(--hint);margin-bottom:3px">ROAS total</div><div style="font-size:13px;font-weight:700;color:${pRoasTotal>0?sc(pRoasTotal,isFeo?null:META_ROAS,true):"var(--hint)"}">${pRoasTotal>0?pRoasTotal.toFixed(2)+"x":"—"}</div></div>`:""}
+          ${TEM_ASC?`<div style="background:var(--card);border-radius:8px;padding:10px 12px;border:1px solid ${pRoasTotal>0?sb(pRoasTotal,isFeo?null:META_ROAS_FUNIL,true):"var(--border)"}"><div style="font-size:10px;color:var(--hint);margin-bottom:3px">ROAS total</div><div style="font-size:13px;font-weight:700;color:${pRoasTotal>0?sc(pRoasTotal,isFeo?null:META_ROAS_FUNIL,true):"var(--hint)"}">${pRoasTotal>0?pRoasTotal.toFixed(2)+"x":"—"}</div></div>`:""}
           <div style="background:var(--card);border-radius:8px;padding:10px 12px"><div style="font-size:10px;color:var(--hint);margin-bottom:3px">Custo/IC</div><div style="font-size:13px;font-weight:700;color:var(--text-strong);font-family:'JetBrains Mono',monospace">${pIc>0?fBRL(pCpic):"—"}</div></div>
           <div style="background:var(--card);border-radius:8px;padding:10px 12px"><div style="font-size:10px;color:var(--hint);margin-bottom:3px">CTR</div><div style="font-size:13px;font-weight:700;color:${sc(pCtr,METAS_T.ctr.val,true)}">${fPct(pCtr)}</div></div>
           <div style="background:var(--card);border-radius:8px;padding:10px 12px"><div style="font-size:10px;color:var(--hint);margin-bottom:3px">CPM</div><div style="font-size:13px;font-weight:700;color:${sc(pCpm,METAS_T.cpm.val,false)};font-family:'JetBrains Mono',monospace">${fBRL(pCpm)}</div></div>
@@ -9588,7 +9588,7 @@ function renderAnuncios(){
             ${!isFeo&&ASC2?`<td style="padding:10px 14px;text-align:right;font-family:'JetBrains Mono',monospace;color:${r.trMapa>0?"#34d399":"var(--hint)"}">${r.trMapa>0?r.trMapa.toFixed(1)+"%":"—"}</td>`:""}
             <td style="padding:10px 14px;text-align:right;font-family:'JetBrains Mono',monospace;color:${sc(r.cpv,isFeo?getCpvMetaFromCamp(r.campName):META_CPV,false)};font-weight:600">${r.qtd>0?fBRL(r.cpv):"—"}</td>
             <td style="padding:10px 14px;text-align:right;font-family:'JetBrains Mono',monospace;color:${r.roas>0?sc(r.roas,isFeo?null:META_ROAS,true):"var(--hint)"};font-weight:600">${r.roas>0?r.roas.toFixed(2)+"x":"—"}</td>
-            ${TEM_ASC?`<td style="padding:10px 14px;text-align:right;font-family:'JetBrains Mono',monospace;color:${r.roasTotal>0?sc(r.roasTotal,isFeo?null:META_ROAS,true):"var(--hint)"};font-weight:600">${r.roasTotal>0?r.roasTotal.toFixed(2)+"x":"—"}</td>`:""}
+            ${TEM_ASC?`<td style="padding:10px 14px;text-align:right;font-family:'JetBrains Mono',monospace;color:${r.roasTotal>0?sc(r.roasTotal,isFeo?null:META_ROAS_FUNIL,true):"var(--hint)"};font-weight:600">${r.roasTotal>0?r.roasTotal.toFixed(2)+"x":"—"}</td>`:""}
             <td style="padding:10px 14px;text-align:right;font-family:'JetBrains Mono',monospace;color:var(--text)">${r.ic>0?fBRL(r.cpic):"—"}</td>
             <td style="padding:10px 14px;text-align:right;font-family:'JetBrains Mono',monospace;color:${sc(r.ctr,isFeo?null:METAS_T.ctr.val,true)};font-weight:600">${fPct(r.ctr)}</td>
             <td style="padding:10px 14px;text-align:right;font-family:'JetBrains Mono',monospace;color:${sc(r.cpm,isFeo?null:METAS_T.cpm.val,false)};font-weight:600">${fBRL(r.cpm)}</td>
@@ -10167,7 +10167,7 @@ function renderFunil(){
   const pct1=cnt0>0?(cnt1/cnt0)*100:0;
   const pct2=cnt0>0?(cnt2/cnt0)*100:0;   // webinário sobre o front
 
-  const roasC=statusColor(roas,META_ROAS,true);
+  const roasC=statusColor(roas,isFeoFunil?META_ROAS:META_ROAS_FUNIL,true);
   const lucroC=lucro>=0?"var(--green)":"var(--red)";
 
   const qtdReemb=(statusCounts["Reembolsado"]||0)+(statusCounts["Aguardando Reembolso"]||0);
@@ -10375,7 +10375,7 @@ function renderFunil(){
             const cpv=n0>0?invest/n0:0;
             const fat=d.fat||0;
             const roas=invest>0?fat/invest:0;
-            const roasC=roas>=META_ROAS?"var(--green)":roas>=(META_ROAS*0.9)?"var(--amber)":"var(--red)";
+            const roasC=roas>=META_ROAS_FUNIL?"var(--green)":roas>=(META_ROAS_FUNIL*0.9)?"var(--amber)":"var(--red)";
             return `<tr style="border-top:1px solid var(--border)">
               <td style="padding:8px 10px;color:var(--text-strong);font-weight:600;font-family:'JetBrains Mono',monospace;font-size:11px">${mo}/${y2}</td>
               <td style="padding:8px 10px;text-align:right;font-family:'JetBrains Mono',monospace;color:var(--text)">${invest>0?fBRL(invest):"—"}</td>
@@ -10943,7 +10943,7 @@ function renderVSL(){
     return `<th${k?` onclick="CERO.vslSort('${k}')"`:""} style="padding:10px 14px;text-align:${al};font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:${act?"var(--text)":"var(--hint)"};cursor:${k?"pointer":"default"};user-select:none;border-bottom:1px solid var(--border);white-space:nowrap">${lbl}${k?`<span style="color:${act?"#60a5fa":"var(--hint)"};font-size:9px;margin-left:3px">${arrow}</span>`:""}</th>`;
   };
   const td=(v,cor="var(--text)",w=400)=>`<td style="padding:10px 14px;text-align:right;font-family:'JetBrains Mono',monospace;color:${cor};font-weight:${w};white-space:nowrap">${v}</td>`;
-  const roasCell=v=>td(v>0?v.toFixed(2)+"x":"—",v>0?sc(v,META_ROAS,true):"var(--hint)",600);
+  const roasCell=(v,meta=META_ROAS)=>td(v>0?v.toFixed(2)+"x":"—",v>0?sc(v,meta,true):"var(--hint)",600);
   const linha=r=>{
     const ativo=r.upHoje>0;
     return `<tr style="border-bottom:1px solid var(--border);transition:background .1s" onmouseover="this.style.background='rgba(255,255,255,.025)'" onmouseout="this.style.background='transparent'">
@@ -10972,7 +10972,7 @@ function renderVSL(){
     ${TEM_A2?td(r.tA2>0?r.tA2.toFixed(1)+"%":"—",r.tA2>0?"#34d399":"var(--hint)"):""}
     ${td(fBRL(r.fat))}
     ${roasCell(r.roasF)}
-    ${roasCell(r.roasT)}
+    ${roasCell(r.roasT,META_ROAS_FUNIL)}
   </tr>`;};
   const semRow=sem&&(sem.vF||sem.vA1||sem.vA2)?`<tr style="border-bottom:1px solid var(--border)">
     <td style="padding:8px 14px"><div style="display:flex;align-items:center;gap:12px">${_vslThumb("_sem")}<span style="color:var(--hint);font-style:italic;font-size:11px">Sem código (vídeo não identificado)</span></div></td>
@@ -10991,7 +10991,7 @@ function renderVSL(){
     ${td(T.up?(T.convV/T.up*100).toFixed(2)+"%":"—","var(--hint)")}
     ${TEM_A1?td(T.vF?(T.vA1/T.vF*100).toFixed(1)+"%":"—","#f59e0b"):""}
     ${TEM_A2?td(T.vF?(T.vA2/T.vF*100).toFixed(1)+"%":"—","#34d399"):""}
-    ${td(fBRL(T.fat),"var(--text-strong)",700)}${roasCell(rF)}${roasCell(rT)}</tr>`;
+    ${td(fBRL(T.fat),"var(--text-strong)",700)}${roasCell(rF)}${roasCell(rT,META_ROAS_FUNIL)}</tr>`;
   const UT=ups.reduce((t,r)=>{t.up+=r.up;return t;},{up:0});
   const vA1all=rows.reduce((s2,r)=>s2+r.vA1,0);
   const upsTbl=ups.length?`
@@ -18071,7 +18071,7 @@ const FUNIL_IGNORAR = n => false;
 const CACHE_KEY="dash_reto_v1";
 
 // Metas aba Principal
-const META_CPV=31, META_ROAS=1.20, META_TICKET=38;   // meta CPV $31 = ticket do front ÷ 1,20 (25/12)
+const META_CPV=31, META_ROAS=1.20, META_ROAS_FUNIL=1.50, META_TICKET=38;   // meta CPV $31 = ticket do front ÷ 1,20 (25/12); META_ROAS = front, META_ROAS_FUNIL = funil (29/12)
 const TAXA_IMPOSTO=1.0;
 
 // Metas aba Tráfego
@@ -20806,7 +20806,7 @@ function renderPrincipal(){
   const pfat=_fdP?(_fdP.totalFat||0):0;
   const proas=_fdP?(_fdP.roas||0):0;
   const plucro=_fdP?(_fdP.lucro||0):0;
-  const proasC=isFeo?"var(--text-strong)":statusColor(proas,META_ROAS,true);
+  const proasC=isFeo?"var(--text-strong)":statusColor(proas,META_ROAS_FUNIL,true);
   const plucroC=plucro>=0?"var(--green)":"var(--red)";
 
   el.innerHTML=`
@@ -20827,7 +20827,7 @@ function renderPrincipal(){
     </div>
     <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:13px;margin-bottom:16px">
       ${kpiCard("Faturamento do funil",fBRL(pfat),"Reto + Cero + Mapa","var(--text-strong)")}
-      ${kpiCard("ROAS do funil",proas.toFixed(2)+"x","meta "+META_ROAS.toFixed(2)+"x",proasC,false,isFeo?null:META_ROAS,isFeo?null:true)}
+      ${kpiCard("ROAS do funil",proas.toFixed(2)+"x","meta "+(isFeo?META_ROAS:META_ROAS_FUNIL).toFixed(2)+"x",proasC,false,isFeo?null:META_ROAS_FUNIL,isFeo?null:true)}
       ${kpiCard("Lucro bruto do funil",fBRL(plucro),"fat. – invest. – taxas",plucroC)}
     </div>
     <div class="cc" style="margin-bottom:12px;position:relative">
@@ -21553,7 +21553,7 @@ function renderAnuncios(){
           <td style="padding:9px 14px;text-align:right;font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--text)">${fBRL(s.spend)}</td>
           <td style="padding:9px 14px;text-align:right;font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--text)">${s.qtd||"—"}</td>
           <td style="padding:9px 14px;text-align:right;font-family:'JetBrains Mono',monospace;font-size:11px;color:${s.qtd>0?sc(cpv,META_CPV,false):"var(--hint)"}">${s.qtd>0?fBRL(cpv):"—"}</td>
-          <td style="padding:9px 14px;text-align:right;font-family:'JetBrains Mono',monospace;font-size:11px;color:${s.qtd>0?sc(roas,META_ROAS,true):"var(--hint)"}">${s.qtd>0?roas.toFixed(2)+"x":"—"}</td>
+          <td style="padding:9px 14px;text-align:right;font-family:'JetBrains Mono',monospace;font-size:11px;color:${s.qtd>0?sc(roas,isFeo?META_ROAS:META_ROAS_FUNIL,true):"var(--hint)"}">${s.qtd>0?roas.toFixed(2)+"x":"—"}</td>
           <td style="padding:9px 14px;text-align:right;font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--text)">${s.qtd>0?fBRL(ticket):"—"}</td>
           <td style="padding:9px 14px;text-align:right;font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--text)">${(s.ic||0)>0?fBRL(s.spend/(s.ic||1)):"—"}</td>
           <td style="padding:9px 14px;text-align:right;font-family:'JetBrains Mono',monospace;font-size:11px;color:${sc(ctr,METAS_T.ctr.val,true)}">${fPct(ctr)}</td>
@@ -21646,7 +21646,7 @@ function renderAnuncios(){
               ${!isFeo?`<td style="padding:10px 14px;text-align:right;font-family:'JetBrains Mono',monospace;color:${r.trMapa>0?"#34d399":"var(--hint)"}">${r.trMapa>0?r.trMapa.toFixed(1)+"%":"—"}</td>`:""}
               <td style="padding:10px 14px;text-align:right;font-family:'JetBrains Mono',monospace;color:${sc(r.cpv,isFeo?getCpvMetaFromCamp(r.campName):META_CPV,false)}">${r.qtd>0?fBRL(r.cpv):"—"}</td>
               <td style="padding:10px 14px;text-align:right;font-family:'JetBrains Mono',monospace;color:${r.qtd>0?sc(r.roasFront,isFeo?null:META_ROAS,true):"var(--hint)"}">${r.qtd>0?r.roasFront.toFixed(2)+"x":"—"}</td>
-              <td style="padding:10px 14px;text-align:right;font-family:'JetBrains Mono',monospace;color:${r.qtd>0?sc(r.roasTotal,isFeo?null:META_ROAS,true):"var(--hint)"}">${r.qtd>0?r.roasTotal.toFixed(2)+"x":"—"}</td>
+              <td style="padding:10px 14px;text-align:right;font-family:'JetBrains Mono',monospace;color:${r.qtd>0?sc(r.roasTotal,isFeo?null:META_ROAS_FUNIL,true):"var(--hint)"}">${r.qtd>0?r.roasTotal.toFixed(2)+"x":"—"}</td>
               <td style="padding:10px 14px;text-align:right;font-family:'JetBrains Mono',monospace;color:var(--text)">${r.ic>0?fBRL(r.cpic):"—"}</td>
               <td style="padding:10px 14px;text-align:right;font-family:'JetBrains Mono',monospace;color:${sc(r.ctr,isFeo?null:METAS_T.ctr.val,true)}">${fPct(r.ctr)}</td>
               <td style="padding:10px 14px;text-align:right;font-family:'JetBrains Mono',monospace;color:${sc(r.cpm,isFeo?null:METAS_T.cpm.val,false)}">${fBRL(r.cpm)}</td>
@@ -21766,7 +21766,7 @@ function renderAnuncios(){
             ${!isFeo?`<td style="padding:10px 14px;text-align:right;font-family:'JetBrains Mono',monospace;color:${r.trMapa>0?"#34d399":"var(--hint)"}">${r.trMapa>0?r.trMapa.toFixed(1)+"%":"—"}</td>`:""}
             <td style="padding:10px 14px;text-align:right;font-family:'JetBrains Mono',monospace;color:${sc(r.cpv,isFeo?getCpvMetaFromCamp(r.campName):META_CPV,false)};font-weight:600">${r.qtd>0?fBRL(r.cpv):"—"}</td>
             <td style="padding:10px 14px;text-align:right;font-family:'JetBrains Mono',monospace;color:${r.roasFront>0?sc(r.roasFront,isFeo?null:META_ROAS,true):"var(--hint)"};font-weight:600">${r.roasFront>0?r.roasFront.toFixed(2)+"x":"—"}</td>
-            <td style="padding:10px 14px;text-align:right;font-family:'JetBrains Mono',monospace;color:${r.roasTotal>0?sc(r.roasTotal,isFeo?null:META_ROAS,true):"var(--hint)"};font-weight:600">${r.roasTotal>0?r.roasTotal.toFixed(2)+"x":"—"}</td>
+            <td style="padding:10px 14px;text-align:right;font-family:'JetBrains Mono',monospace;color:${r.roasTotal>0?sc(r.roasTotal,isFeo?null:META_ROAS_FUNIL,true):"var(--hint)"};font-weight:600">${r.roasTotal>0?r.roasTotal.toFixed(2)+"x":"—"}</td>
             <td style="padding:10px 14px;text-align:right;font-family:'JetBrains Mono',monospace;color:var(--text)">${r.ic>0?fBRL(r.cpic):"—"}</td>
             <td style="padding:10px 14px;text-align:right;font-family:'JetBrains Mono',monospace;color:${sc(r.ctr,isFeo?null:METAS_T.ctr.val,true)};font-weight:600">${fPct(r.ctr)}</td>
             <td style="padding:10px 14px;text-align:right;font-family:'JetBrains Mono',monospace;color:${sc(r.cpm,isFeo?null:METAS_T.cpm.val,false)};font-weight:600">${fBRL(r.cpm)}</td>
@@ -22370,7 +22370,7 @@ function renderFunil(){
   const pct1=cnt0>0?(cnt1/cnt0)*100:0;
   const pct2=cnt1>0?(cnt2/cnt1)*100:0;
 
-  const roasC=statusColor(roas,META_ROAS,true);
+  const roasC=statusColor(roas,isFeoFunil?META_ROAS:META_ROAS_FUNIL,true);
   const lucroC=lucro>=0?"var(--green)":"var(--red)";
 
   const qtdReemb=(statusCounts["Reembolsado"]||0)+(statusCounts["Aguardando Reembolso"]||0);
@@ -22725,7 +22725,7 @@ function renderFunil(){
             const cpv=n0>0?invest/n0:0;
             const fat=d.fat||0;
             const roas=invest>0?fat/invest:0;
-            const roasC=roas>=META_ROAS?"var(--green)":roas>=(META_ROAS*0.9)?"var(--amber)":"var(--red)";
+            const roasC=roas>=META_ROAS_FUNIL?"var(--green)":roas>=(META_ROAS_FUNIL*0.9)?"var(--amber)":"var(--red)";
             return `<tr style="border-top:1px solid var(--border)">
               <td style="padding:8px 10px;color:var(--text-strong);font-weight:600;font-family:'JetBrains Mono',monospace;font-size:11px">${mo}/${y2}</td>
               <td style="padding:8px 10px;text-align:right;font-family:'JetBrains Mono',monospace;color:var(--text)">${invest>0?fBRL(invest):"—"}</td>
