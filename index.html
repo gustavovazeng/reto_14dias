@@ -7038,6 +7038,9 @@ const METAS_T = {
 const CHART_COLOR = "#3b82f6";
 const CHART_INV   = "#3b82f6";
 const CHART_CPV   = "#fbbf24";
+// Linha/eixo/botão "+ Invest." nas métricas do tráfego: verde, para não repetir o azul da métrica (29/12). FEO e distribuição seguem em azul.
+const CHART_INV_OV= "#34d399";
+function corInvest(){return ["feo","dist","aquec"].includes(S.currentFunil)?CHART_INV:CHART_INV_OV;}
 // State
 const S = {
   // ── Dados Reto ──
@@ -8234,7 +8237,7 @@ function drawChartWithOverlay(id, data, key, fmtY, refVal, refLabel, overlayInv,
 
   // Eixo Y direita se overlay ativo
   if(overlayInv||overlayCpv){
-    const ovColor=overlayInv?CHART_INV:CHART_CPV;
+    const ovColor=overlayInv?corInvest():CHART_CPV;
     const ovFmt=overlayInv?fBRLShort:v=>"$"+v.toFixed(2);
     for(let i=0;i<=4;i++){
       const rv=rMax-(i/4)*(rMax-0);
@@ -8258,7 +8261,7 @@ function drawChartWithOverlay(id, data, key, fmtY, refVal, refLabel, overlayInv,
   drawLineArea(ctx,xP,yPL,vals,mainC,true);
 
   // Overlay
-  if(overlayInv) drawLineArea(ctx,xP,yPR,invVals,CHART_INV,false);
+  if(overlayInv) drawLineArea(ctx,xP,yPR,invVals,corInvest(),false);
   if(overlayCpv) drawLineArea(ctx,xP,yPR,cpvVals,CHART_CPV,false);
 
   // X labels
@@ -8770,7 +8773,7 @@ function renderTrafego(){
 
   function overlayBtn(key,which,label){
     const on=S.overlays[key][which];
-    const color=which==="inv"?CHART_INV:CHART_CPV;
+    const color=which==="inv"?corInvest():CHART_CPV;
     return `<button class="btn-overlay${on?" on":""}"
       style="${on?`border-color:${color};color:${color};background:${color}18`:""}"
       onclick="CERO.toggleOverlay('${key}','${which}')">${label}</button>`;
@@ -18091,6 +18094,9 @@ const _DATA_AQUEC_SEG   = {"values":[]};
 const CHART_COLOR = "#3b82f6";
 const CHART_INV   = "#3b82f6";
 const CHART_CPV   = "#fbbf24";
+// Linha/eixo/botão "+ Invest." nas métricas do tráfego: verde, para não repetir o azul da métrica (29/12). FEO e distribuição seguem em azul.
+const CHART_INV_OV= "#34d399";
+function corInvest(){return ["feo","dist","aquec"].includes(S.currentFunil)?CHART_INV:CHART_INV_OV;}
 // ── Distribuição metas (globais) ─────────────────────────────────────────────
 const METAS_DIST={
   cpVisita: {val:0.05,  higher:false, label:"$0,05"},
@@ -20421,7 +20427,7 @@ function drawChartWithOverlay(id, data, key, fmtY, refVal, refLabel, overlayInv,
 
   // Eixo Y direita se overlay ativo
   if(overlayInv||overlayCpv){
-    const ovColor=overlayInv?CHART_INV:CHART_CPV;
+    const ovColor=overlayInv?corInvest():CHART_CPV;
     const ovFmt=overlayInv?fBRLShort:v=>"$"+v.toFixed(2);
     for(let i=0;i<=4;i++){
       const rv=rMax-(i/4)*(rMax-0);
@@ -20445,7 +20451,7 @@ function drawChartWithOverlay(id, data, key, fmtY, refVal, refLabel, overlayInv,
   drawLineArea(ctx,xP,yPL,vals,mainC,true);
 
   // Overlay
-  if(overlayInv) drawLineArea(ctx,xP,yPR,invVals,CHART_INV,false);
+  if(overlayInv) drawLineArea(ctx,xP,yPR,invVals,corInvest(),false);
   if(overlayCpv) drawLineArea(ctx,xP,yPR,cpvVals,CHART_CPV,false);
 
   // X labels
@@ -20954,7 +20960,7 @@ function renderTrafego(){
 
   function overlayBtn(key,which,label){
     const on=S.overlays[key][which];
-    const color=which==="inv"?CHART_INV:CHART_CPV;
+    const color=which==="inv"?corInvest():CHART_CPV;
     return `<button class="btn-overlay${on?" on":""}"
       style="${on?`border-color:${color};color:${color};background:${color}18`:""}"
       onclick="toggleOverlay('${key}','${which}')">${label}</button>`;
