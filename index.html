@@ -19617,7 +19617,7 @@ async function loadData(force=false){
     });
     // ── Parcelas: a venda conta uma vez só, no dia da compra (regra do Gustavo, 01/01/2027) ──
     // A planilha não traz o número da parcela. Parcela 2 em diante = mesmo comprador (e-mail ou telefone),
-    // mesmo valor em dia posterior. Reto: só linhas de valor parcelado (até US$ 20). Mapa: a partir de 20 dias.
+    // mesmo valor cerca de um mês depois. Reto: só linhas de valor parcelado (até US$ 20).
     const semParcelas=(rows,maxValor,minDias)=>{
       const val=r=>parseFloat(r["Valor do produto"])||0;
       const ch=r=>{const e=(r["Email"]||"").toLowerCase().trim(),p=(r["Telefone"]||"").replace(/\D/g,"").slice(-10);return [e&&"e:"+e,p.length>=7&&"t:"+p].filter(Boolean);};
@@ -19632,7 +19632,7 @@ async function loadData(force=false){
       }
       return rows.filter(r=>!fora.has(r));
     };
-    const retoRows=semParcelas(_retoDedup,20,1);
+    const retoRows=semParcelas(_retoDedup,20,25);
     // ── Upsell Cero via Whop: cross-match por email/telefone com retoRows ──
     const _retoEmails=new Set(retoRows.map(r=>(r["Email"]||"").toLowerCase()).filter(Boolean));
     const _retoPhones=new Set(retoRows.map(r=>(r["Telefone"]||"").replace(/\D/g,"")).filter(Boolean));
