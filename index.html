@@ -19615,24 +19615,40 @@ async function loadData(force=false){
       }
       return true;
     });
-    // ── Parcelas: a venda conta uma vez só, no dia da compra (regra do Gustavo, 01/01/2027) ──
-    // A planilha não traz o número da parcela. Parcela 2 em diante = mesmo comprador (e-mail ou telefone),
-    // mesmo valor cerca de um mês depois. Reto: só linhas de valor parcelado (até US$ 20).
-    const semParcelas=(rows,maxValor,minDias)=>{
-      const val=r=>parseFloat(r["Valor do produto"])||0;
+    // ── Compra parcelada: conta uma vez, no dia da compra, pelo PREÇO CHEIO (regra do Gustavo, 01/01/2027) ──
+    // A planilha recebe uma linha por cobrança, com o valor da parcela e sem o número dela.
+    // Parcela 2 em diante = mesmo comprador (e-mail ou telefone), mesmo valor, pelo menos 25 dias depois: sai.
+    // 1ª parcela = linha até maxParcela (Reto) ou que teve repetição (Mapa): passa a valer o preço à vista
+    // mais comum do mesmo produto nos 3 dias em volta (ou no mês), sem os juros do parcelamento.
+    const umaVendaPorCompra=(rows,maxParcela)=>{
+      const val=r=>parseFloat(r["Valor do produto"])||0, dia=r=>r["Data da compra"];
+      const dist=(a,b)=>(new Date(a)-new Date(b))/864e5;
       const ch=r=>{const e=(r["Email"]||"").toLowerCase().trim(),p=(r["Telefone"]||"").replace(/\D/g,"").slice(-10);return [e&&"e:"+e,p.length>=7&&"t:"+p].filter(Boolean);};
-      const ant={}, fora=new Set();
-      const ord=rows.filter(r=>r._src==="hotmart"&&r["Status da compra"]==="Paga"&&val(r)>0&&val(r)<=maxValor)
-        .sort((a,b)=>a["Data da compra"]<b["Data da compra"]?-1:a["Data da compra"]>b["Data da compra"]?1:0);
+      const ant={}, fora=new Set(), primeira=new Set();
+      const pagas=rows.filter(r=>r._src==="hotmart"&&r["Status da compra"]==="Paga"&&val(r)>0&&dia(r));
+      const ord=pagas.filter(r=>!maxParcela||val(r)<=maxParcela).sort((a,b)=>dia(a)<dia(b)?-1:dia(a)>dia(b)?1:0);
       for(const r of ord){
         const ks=ch(r);
         // 0,88 a 1,14: o câmbio mudou de 18 para 20 em dezembro
-        if(ks.some(k=>(ant[k]||[]).some(x=>(new Date(r["Data da compra"])-new Date(x.d))/864e5>=minDias&&val(r)/x.v>0.88&&val(r)/x.v<1.14))) fora.add(r);
-        for(const k of ks) (ant[k]=ant[k]||[]).push({d:r["Data da compra"],v:val(r)});
+        const x=ks.flatMap(k=>ant[k]||[]).find(x=>dist(dia(r),dia(x))>=25&&val(r)/val(x)>0.88&&val(r)/val(x)<1.14);
+        if(x){ fora.add(r); if(!fora.has(x)) primeira.add(x); }
+        else if(maxParcela) primeira.add(r);
+        for(const k of ks) (ant[k]=ant[k]||[]).push(r);
       }
-      return rows.filter(r=>!fora.has(r));
+      const cambio=d=>d>="2026-12-01";
+      const cheio=r=>{
+        const c=pagas.filter(x=>!fora.has(x)&&!primeira.has(x)&&cambio(dia(x))===cambio(dia(r))&&val(x)/val(r)>=1.9&&val(x)/val(r)<=3.05);
+        for(const janela of [3,31]){
+          const n={};
+          for(const x of c) if(Math.abs(dist(dia(x),dia(r)))<=janela) n[x["Valor do produto"]]=(n[x["Valor do produto"]]||0)+1;
+          const m=Object.entries(n).sort((a,b)=>b[1]-a[1])[0];
+          if(m) return m[0];
+        }
+        return null;
+      };
+      return rows.filter(r=>!fora.has(r)).map(r=>{const v=primeira.has(r)?cheio(r):null;return v?{...r,"Valor do produto":v,_parcelada:true}:r;});
     };
-    const retoRows=semParcelas(_retoDedup,20,25);
+    const retoRows=umaVendaPorCompra(_retoDedup,20);
     // ── Upsell Cero via Whop: cross-match por email/telefone com retoRows ──
     const _retoEmails=new Set(retoRows.map(r=>(r["Email"]||"").toLowerCase()).filter(Boolean));
     const _retoPhones=new Set(retoRows.map(r=>(r["Telefone"]||"").replace(/\D/g,"")).filter(Boolean));
@@ -19721,7 +19737,7 @@ async function loadData(force=false){
     // Offers de webinário podem vir tanto da aba Mapa quanto da aba Mapa Ascensao
     const WEBINARIO_OFFERS=new Set(["5hbs9dx9","ryz99o7l","96zxeqq5"]);
     const allMapaRows=parseHotmartRows(mapaJ);
-    const mapaRows=semParcelas(allMapaRows.filter(r=>!WEBINARIO_OFFERS.has(r.offerCode)),1e9,20);
+    const mapaRows=umaVendaPorCompra(allMapaRows.filter(r=>!WEBINARIO_OFFERS.has(r.offerCode)),0);
 
     // ── Vendas Mapa Ascensión (upsell 1b, oferta 682nnc18) + Webinário (upsell 2b, ofertas 5hbs9dx9/ryz99o7l) ───
     const mapaAscRows=parseHotmartRows(mapaAscJ);
