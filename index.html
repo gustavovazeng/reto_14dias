@@ -19598,7 +19598,7 @@ async function loadData(force=false){
     // Chave: (email||telefone)+data — deduplicar por email OU telefone+data
     const _seenCrossEmail=new Set();
     const _seenCrossPhone=new Set();
-    const retoRows=_retoRaw.filter(r=>{
+    const _retoDedup=_retoRaw.filter(r=>{
       const d=r["Data da compra"]||"";
       const email=(r["Email"]||"").toLowerCase().trim();
       const phone=(r["Telefone"]||"").replace(/\D/g,"");
@@ -19615,6 +19615,24 @@ async function loadData(force=false){
       }
       return true;
     });
+    // ── Parcelas: a venda conta uma vez só, no dia da compra (regra do Gustavo, 01/01/2027) ──
+    // A planilha não traz o número da parcela. Parcela 2 em diante = mesmo comprador (e-mail ou telefone),
+    // mesmo valor em dia posterior. Reto: só linhas de valor parcelado (até US$ 20). Mapa: a partir de 20 dias.
+    const semParcelas=(rows,maxValor,minDias)=>{
+      const val=r=>parseFloat(r["Valor do produto"])||0;
+      const ch=r=>{const e=(r["Email"]||"").toLowerCase().trim(),p=(r["Telefone"]||"").replace(/\D/g,"").slice(-10);return [e&&"e:"+e,p.length>=7&&"t:"+p].filter(Boolean);};
+      const ant={}, fora=new Set();
+      const ord=rows.filter(r=>r._src==="hotmart"&&r["Status da compra"]==="Paga"&&val(r)>0&&val(r)<=maxValor)
+        .sort((a,b)=>a["Data da compra"]<b["Data da compra"]?-1:a["Data da compra"]>b["Data da compra"]?1:0);
+      for(const r of ord){
+        const ks=ch(r);
+        // 0,88 a 1,14: o câmbio mudou de 18 para 20 em dezembro
+        if(ks.some(k=>(ant[k]||[]).some(x=>(new Date(r["Data da compra"])-new Date(x.d))/864e5>=minDias&&val(r)/x.v>0.88&&val(r)/x.v<1.14))) fora.add(r);
+        for(const k of ks) (ant[k]=ant[k]||[]).push({d:r["Data da compra"],v:val(r)});
+      }
+      return rows.filter(r=>!fora.has(r));
+    };
+    const retoRows=semParcelas(_retoDedup,20,1);
     // ── Upsell Cero via Whop: cross-match por email/telefone com retoRows ──
     const _retoEmails=new Set(retoRows.map(r=>(r["Email"]||"").toLowerCase()).filter(Boolean));
     const _retoPhones=new Set(retoRows.map(r=>(r["Telefone"]||"").replace(/\D/g,"")).filter(Boolean));
@@ -19703,7 +19721,7 @@ async function loadData(force=false){
     // Offers de webinário podem vir tanto da aba Mapa quanto da aba Mapa Ascensao
     const WEBINARIO_OFFERS=new Set(["5hbs9dx9","ryz99o7l","96zxeqq5"]);
     const allMapaRows=parseHotmartRows(mapaJ);
-    const mapaRows=allMapaRows.filter(r=>!WEBINARIO_OFFERS.has(r.offerCode));
+    const mapaRows=semParcelas(allMapaRows.filter(r=>!WEBINARIO_OFFERS.has(r.offerCode)),1e9,20);
 
     // ── Vendas Mapa Ascensión (upsell 1b, oferta 682nnc18) + Webinário (upsell 2b, ofertas 5hbs9dx9/ryz99o7l) ───
     const mapaAscRows=parseHotmartRows(mapaAscJ);
